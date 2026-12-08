@@ -2,50 +2,26 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var isTesting = false
+
+    private let sidebarWidth: CGFloat = 300
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            header
+        VStack(spacing: 0) {
+            headerBar
 
-            if let error = model.lastError {
-                Text(error)
-                    .foregroundColor(.red)
-                    .textSelection(.enabled)
-            }
+            HStack(alignment: .top, spacing: 0) {
+                sidebar
+                    .frame(width: sidebarWidth)
+                    .background(Color(nsColor: .controlBackgroundColor))
 
-            GroupBox(label: Text("Printer")) {
-                Picker("Default printer", selection: printerSelection) {
-                    Text("System default").tag("")
-                    ForEach(model.printers, id: \.self) { name in
-                        Text(name).tag(name)
-                    }
-                }
-            }
+                Divider()
 
-            GroupBox(label: Text("Recent jobs")) {
-                if model.jobs.isEmpty {
-                    Text("No jobs yet. Waiting for pending scorecards from TMS...")
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
-                } else {
-                    List(model.jobs) { job in
-                        HStack {
-                            Text(job.label)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(job.status.rawValue)
-                                .foregroundColor(.secondary)
-                                .frame(width: 90, alignment: .leading)
-                            Text(job.error ?? "")
-                                .foregroundColor(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .frame(minHeight: 240)
-                }
+                jobsPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor))
             }
         }
-        .padding(20)
         .onAppear {
             model.refreshPrinters()
             if !model.config.serverBaseUrl.isEmpty && !model.config.apiKey.isEmpty {
@@ -54,28 +30,271 @@ struct ContentView: View {
         }
     }
 
-    private var header: some View {
+    // MARK: - Header (Electron-style top bar)
+
+    private var headerBar: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Clever Printing Agent")
-                    .font(.title2.bold())
-                Text(model.connectionStatus)
-                    .foregroundColor(.secondary)
-            }
+            Text("Clever Printing Agent")
+                .font(.title2.bold())
+                .foregroundColor(.white)
+
             Spacer()
-            if model.isRunning {
-                Button("Stop") { model.stop() }
-                    .keyboardShortcut(".", modifiers: [.command])
-            } else {
-                Button("Start") { model.start() }
-                    .keyboardShortcut("r", modifiers: [.command])
-                    .buttonStyle(.borderedProminent)
+
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 10, height: 10)
+                Text(model.connectionStatus)
+                    .foregroundColor(.white)
+                    .font(.callout)
             }
-            Button("Refresh printers") { model.refreshPrinters() }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.2))
+            .cornerRadius(16)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 37 / 255, green: 99 / 255, blue: 235 / 255),
+                    Color(red: 59 / 255, green: 130 / 255, blue: 246 / 255),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+    }
+
+    private var statusColor: Color {
+        if model.isRunning {
+            return Color(red: 74 / 255, green: 222 / 255, blue: 128 / 255)
+        }
+        if model.lastError != nil {
+            return Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
+        }
+        return Color(red: 255 / 255, green: 215 / 255, blue: 0 / 255)
+    }
+
+    // MARK: - Left sidebar (config + actions)
+
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                sidebarCard(title: "Spooler Status") {
+                    statusRow("Queue / jobs", "\(model.jobs.count)")
+                    statusRow("Processing", model.isRunning ? "Yes" : "No")
+                    statusRow(
+                        "Default printer",
+                        model.config.defaultPrinter.isEmpty ? "System default" : model.config.defaultPrinter
+                    )
+                }
+
+                sidebarCard(title: "Server Configuration") {
+                    labeledField("Server URL") {
+                        TextField("https://api.example.com", text: $model.config.serverBaseUrl)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    labeledField("API Key") {
+                        SecureField("Tournament print API key", text: $model.config.apiKey)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    labeledField("Poll interval (sec)") {
+                        Stepper(
+                            "\(model.config.pollIntervalSeconds)s",
+                            value: $model.config.pollIntervalSeconds,
+                            in: 2...60
+                        )
+                    }
+                    labeledField("Heartbeat (sec)") {
+                        Stepper(
+                            "\(model.config.heartbeatIntervalSeconds)s",
+                            value: $model.config.heartbeatIntervalSeconds,
+                            in: 15...120
+                        )
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("Save") {
+                            model.saveConfig()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button(isTesting ? "Testing..." : "Test") {
+                            isTesting = true
+                            Task {
+                                await model.testConnection()
+                                isTesting = false
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isTesting)
+                    }
+                }
+
+                sidebarCard(title: "Printer") {
+                    labeledField("Default printer") {
+                        Picker("", selection: printerSelection) {
+                            Text("System default").tag("")
+                            ForEach(model.printers, id: \.self) { name in
+                                Text(name).tag(name)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+
+                    Button("Refresh printers") {
+                        model.refreshPrinters()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                sidebarCard(title: "Actions") {
+                    if model.isRunning {
+                        Button("Stop agent") { model.stop() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .keyboardShortcut(".", modifiers: [.command])
+                    } else {
+                        Button("Start agent") { model.start() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .keyboardShortcut("r", modifiers: [.command])
+                    }
+
+                    Button("Clear completed") {
+                        model.clearCompletedJobs()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if let error = model.lastError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(16)
         }
     }
 
-    /// Binding that persists printer choice without ViewBuilder modifier chaining issues.
+    // MARK: - Main content: recent jobs on top
+
+    private var jobsPane: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Print Jobs")
+                    .font(.title3.bold())
+                Spacer()
+                Text("\(model.jobs.count) total")
+                    .foregroundColor(.secondary)
+                    .font(.callout)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+
+            if model.jobs.isEmpty {
+                VStack(spacing: 8) {
+                    Text("No print jobs yet")
+                        .font(.headline)
+                    Text("When TMS enqueues a scorecard, it will appear here and print automatically.")
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+            } else {
+                List(model.jobs) { job in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(job.label)
+                                .font(.headline)
+                            Spacer()
+                            Text(job.status.rawValue.uppercased())
+                                .font(.caption.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(jobStatusColor(job.status).opacity(0.15))
+                                .foregroundColor(jobStatusColor(job.status))
+                                .cornerRadius(6)
+                        }
+                        Text("Job \(job.serverJobId)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        if let error = job.error, !error.isEmpty {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundColor(.red)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listStyle(.inset)
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func sidebarCard<Content: View>(
+        title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.headline)
+            content()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.black.opacity(0.06), lineWidth: 1)
+        )
+    }
+
+    private func labeledField<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            content()
+        }
+    }
+
+    private func statusRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+        }
+    }
+
+    private func jobStatusColor(_ status: LocalJobStatus) -> Color {
+        switch status {
+        case .queued: return .orange
+        case .printing: return .blue
+        case .completed: return .green
+        case .failed: return .red
+        }
+    }
+
     private var printerSelection: Binding<String> {
         Binding(
             get: { model.config.defaultPrinter },

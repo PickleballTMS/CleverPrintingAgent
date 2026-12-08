@@ -74,6 +74,16 @@ final class TMSClient {
         return temp
     }
 
+    /// Hits `/api/print-jobs/health` to verify server URL + API key.
+    func testHealth(config: AgentConfig) async throws -> String {
+        let response: HealthResponse = try await request(
+            config: config,
+            path: "/api/print-jobs/health",
+            method: "GET"
+        )
+        return response.agentStatus ?? "ok"
+    }
+
     private func request<T: Decodable>(
         config: AgentConfig,
         path: String,
@@ -121,6 +131,11 @@ final class TMSClient {
 
 private struct PendingJobsResponse: Decodable {
     let jobs: [PendingServerJob]
+}
+
+private struct HealthResponse: Decodable {
+    let ok: Bool?
+    let agentStatus: String?
 }
 
 private struct EmptyResponse: Decodable {

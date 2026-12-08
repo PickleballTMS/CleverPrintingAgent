@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
+using System.Windows.Media;
 using CleverPrintingAgent.Models;
 using CleverPrintingAgent.Services;
 
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
         ApiKeyBox.Password = _config.ApiKey;
         JobsGrid.ItemsSource = _jobs;
         ReloadPrinters();
+        RefreshStatusUi();
         if (!string.IsNullOrWhiteSpace(_config.ServerBaseUrl) &&
             !string.IsNullOrWhiteSpace(_config.ApiKey))
         {
@@ -47,13 +49,66 @@ public partial class MainWindow : Window
         {
             PrinterBox.SelectedIndex = 0;
         }
+        RefreshStatusUi();
+    }
+
+    private void RefreshStatusUi()
+    {
+        JobsCountText.Text = _jobs.Count.ToString();
+        JobsHeaderCount.Text = $"{_jobs.Count} total";
+        ProcessingText.Text = StartButton.IsEnabled ? "No" : "Yes";
+        DefaultPrinterText.Text = _config.DefaultPrinter is { Length: > 0 }
+            ? _config.DefaultPrinter
+            : "System default";
+    }
+
+    private void SetStatus(string text, bool running, bool error = false)
+    {
+        StatusText.Text = text;
+        StatusDot.Fill = error
+            ? new SolidColorBrush(Color.FromRgb(239, 68, 68))
+            : running
+                ? new SolidColorBrush(Color.FromRgb(74, 222, 128))
+                : new SolidColorBrush(Color.FromRgb(255, 215, 0));
+        RefreshStatusUi();
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         ApplyUiToConfig();
         _configStore.Save(_config);
-        StatusText.Text = "Settings saved";
+        SetStatus("Settings saved", running: !StartButton.IsEnabled);
+        ErrorText.Text = string.Empty;
+    }
+
+    private async void Test_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyUiToConfig();
+        try
+        {
+            await _client.SendHeartbeatAsync(_config, "online");
+            SetStatus("Connected", running: false);
+            ErrorText.Text = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Connection failed", running: false, error: true);
+            ErrorText.Text = ex.Message;
+        }
+    }
+
+    private void RefreshPrinters_Click(object sender, RoutedEventArgs e) => ReloadPrinters();
+
+    private void ClearCompleted_Click(object sender, RoutedEventArgs e)
+    {
+        for (var i = _jobs.Count - 1; i >= 0; i--)
+        {
+            if (_jobs[i].Status == "completed")
+            {
+                _jobs.RemoveAt(i);
+            }
+        }
+        RefreshStatusUi();
     }
 
     private void Start_Click(object sender, RoutedEventArgs e) => StartAgent();
@@ -76,6 +131,7 @@ public partial class MainWindow : Window
             string.IsNullOrWhiteSpace(_config.ApiKey))
         {
             ErrorText.Text = "Set server URL and API key first.";
+            SetStatus("Not configured", running: false, error: true);
             return;
         }
 
@@ -85,7 +141,7 @@ public partial class MainWindow : Window
         StartButton.IsEnabled = false;
         StopButton.IsEnabled = true;
         ErrorText.Text = string.Empty;
-        StatusText.Text = "Starting";
+        SetStatus("Starting", running: true);
         _ = RunLoopsAsync(_cts.Token);
     }
 
@@ -94,7 +150,7 @@ public partial class MainWindow : Window
         _cts?.Cancel();
         StartButton.IsEnabled = true;
         StopButton.IsEnabled = false;
-        StatusText.Text = "Stopped";
+        SetStatus("Stopped", running: false);
         _ = _client.SendHeartbeatAsync(_config, "offline");
     }
 
@@ -114,10 +170,7 @@ public partial class MainWindow : Window
                 await _client.SendHeartbeatAsync(_config, "online", token);
                 Dispatcher.Invoke(() =>
                 {
-                    if (StatusText.Text.StartsWith("Poll", StringComparison.OrdinalIgnoreCase) == false)
-                    {
-                        StatusText.Text = "Online";
-                    }
+                    SetStatus("Online", running: true);
                     ErrorText.Text = string.Empty;
                 });
             }
@@ -125,7 +178,7 @@ public partial class MainWindow : Window
             {
                 Dispatcher.Invoke(() =>
                 {
-                    StatusText.Text = "Heartbeat error";
+                    SetStatus("Heartbeat error", running: true, error: true);
                     ErrorText.Text = ex.Message;
                 });
             }
@@ -148,7 +201,7 @@ public partial class MainWindow : Window
             try
             {
                 var remoteJobs = await _client.FetchPendingJobsAsync(_config, token);
-                Dispatcher.Invoke(() => StatusText.Text = $"Online ({remoteJobs.Count} pending)");
+                Dispatcher.Invoke(() => SetStatus($"Online ({remoteJobs.Count} pending)", running: true));
 
                 foreach (var remote in remoteJobs)
                 {
@@ -167,7 +220,11 @@ public partial class MainWindow : Window
                         Label = remote.MatchIdentifier ?? remote.DivisionName ?? remote.Id,
                         Status = "queued",
                     };
-                    Dispatcher.Invoke(() => _jobs.Insert(0, local));
+                    Dispatcher.Invoke(() =>
+                    {
+                        _jobs.Insert(0, local);
+                        RefreshStatusUi();
+                    });
                     _ = ProcessJobAsync(local, token);
                 }
             }
@@ -175,7 +232,7 @@ public partial class MainWindow : Window
             {
                 Dispatcher.Invoke(() =>
                 {
-                    StatusText.Text = "Poll error";
+                    SetStatus("Poll error", running: true, error: true);
                     ErrorText.Text = ex.Message;
                 });
             }
@@ -222,6 +279,7 @@ public partial class MainWindow : Window
         finally
         {
             _inFlight.Remove(job.ServerJobId);
+            Dispatcher.Invoke(RefreshStatusUi);
         }
     }
 
@@ -233,6 +291,7 @@ public partial class MainWindow : Window
             if (job is null) return;
             mutate(job);
             JobsGrid.Items.Refresh();
+            RefreshStatusUi();
         });
     }
 

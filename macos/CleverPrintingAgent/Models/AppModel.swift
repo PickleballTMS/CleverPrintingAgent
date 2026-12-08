@@ -62,6 +62,21 @@ final class AppModel: ObservableObject {
         connectionStatus = "Stopped"
     }
 
+    func clearCompletedJobs() {
+        jobs.removeAll { $0.status == .completed }
+    }
+
+    func testConnection() async {
+        do {
+            let status = try await client.testHealth(config: config)
+            connectionStatus = "Connected (\(status))"
+            lastError = nil
+        } catch {
+            connectionStatus = "Connection failed"
+            lastError = error.localizedDescription
+        }
+    }
+
     private func restartIfNeeded() {
         if isRunning {
             stop()
