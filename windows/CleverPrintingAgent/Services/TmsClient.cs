@@ -31,7 +31,8 @@ public sealed class TmsClient
         var body = await res.Content.ReadAsStringAsync(token);
         if (!res.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"HTTP {(int)res.StatusCode}: {body}");
+            throw new InvalidOperationException(
+                DescribeHttpFailure((int)res.StatusCode, body, req.RequestUri?.ToString() ?? ""));
         }
 
         var parsed = JsonSerializer.Deserialize<PendingJobsResponse>(body, JsonOptions)
@@ -61,7 +62,8 @@ public sealed class TmsClient
         if (!res.IsSuccessStatusCode)
         {
             var body = await res.Content.ReadAsStringAsync(token);
-            throw new InvalidOperationException($"HTTP {(int)res.StatusCode}: {body}");
+            throw new InvalidOperationException(
+                DescribeHttpFailure((int)res.StatusCode, body, req.RequestUri?.ToString() ?? ""));
         }
     }
 
@@ -85,7 +87,8 @@ public sealed class TmsClient
         if (!res.IsSuccessStatusCode)
         {
             var body = await res.Content.ReadAsStringAsync(token);
-            throw new InvalidOperationException($"HTTP {(int)res.StatusCode}: {body}");
+            throw new InvalidOperationException(
+                DescribeHttpFailure((int)res.StatusCode, body, req.RequestUri?.ToString() ?? ""));
         }
     }
 
@@ -113,6 +116,7 @@ public sealed class TmsClient
 
         var req = new HttpRequestMessage(method, baseUrl + path);
         req.Headers.UserAgent.ParseAdd($"CleverPrintingAgent/{config.AgentVersion}");
+        req.Headers.Accept.ParseAdd("application/json");
         var key = config.ApiKey.Trim();
         req.Headers.TryAddWithoutValidation("X-API-Key", key);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -124,6 +128,23 @@ public sealed class TmsClient
                 "application/json");
         }
         return req;
+    }
+
+    public static string DescribeHttpFailure(int statusCode, string body, string url)
+    {
+        var lower = body.ToLowerInvariant();
+        if ((statusCode is 403 or 503) &&
+            (lower.Contains("just a moment") || lower.Contains("cloudflare") || lower.Contains("challenge-platform")))
+        {
+            return $"Cloudflare blocked this request (bot challenge). Allowlist print agent API paths or use an API origin that skips the challenge. Tried: {url}";
+        }
+        if (body.TrimStart().StartsWith("<", StringComparison.Ordinal))
+        {
+            return $"Server returned HTML instead of JSON (HTTP {statusCode}). Check Server URL. Tried: {url}";
+        }
+        var snippet = body.Replace('\n', ' ');
+        if (snippet.Length > 240) snippet = snippet[..240];
+        return $"HTTP {statusCode}: {snippet}";
     }
 
     private sealed class PendingJobsResponse

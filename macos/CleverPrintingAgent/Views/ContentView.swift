@@ -92,8 +92,13 @@ struct ContentView: View {
                 }
 
                 sidebarCard(title: "Server Configuration") {
+                    Text("Use the API base URL (Nest), not just the website. Example: https://www.cleverpickleball.com — then click Save and Start agent. If Test fails with Cloudflare, the API path must be allowlisted for agents.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
                     labeledField("Server URL") {
-                        TextField("https://api.example.com", text: $model.config.serverBaseUrl)
+                        TextField("https://www.cleverpickleball.com", text: $model.config.serverBaseUrl)
                             .textFieldStyle(.roundedBorder)
                     }
                     labeledField("API Key") {

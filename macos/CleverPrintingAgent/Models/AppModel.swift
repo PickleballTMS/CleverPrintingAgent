@@ -37,12 +37,15 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
-        guard !config.serverBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        config.serverBaseUrl = TMSClient.normalizeBaseURL(config.serverBaseUrl)
+        config.apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !config.serverBaseUrl.isEmpty, !config.apiKey.isEmpty else {
             connectionStatus = "Not configured"
-            lastError = "Set server URL and API key in Settings."
+            lastError = "Enter Server URL and API key, then click Save and Start agent."
             return
         }
+        // Persist so relaunch keeps working
+        configStore.save(config)
         isRunning = true
         connectionStatus = "Starting"
         lastError = nil
