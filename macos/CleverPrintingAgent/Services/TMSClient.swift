@@ -98,14 +98,30 @@ final class TMSClient {
             throw TMSClientError.invalidURL
         }
 
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            throw TMSClientError.badStatus(
+                401,
+                "API key is empty in the agent. Paste the full key (pk_live_...), click outside the field, then Save/Test. If you only have a truncated prefix from Command Center, click Regenerate there and copy the full key once."
+            )
+        }
+        if key.hasSuffix("...") || key.count < 40 || !key.hasPrefix("pk_live_") {
+            throw TMSClientError.badStatus(
+                401,
+                "That does not look like a full print API key. In Command Center → Printing, click Regenerate, copy the complete pk_live_... key (not the truncated prefix), then paste it here."
+            )
+        }
+
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("CleverPrintingAgent/\(config.agentVersion)", forHTTPHeaderField: "User-Agent")
-        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Send several header names; some proxies strip Authorization
         request.setValue(key, forHTTPHeaderField: "X-API-Key")
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue(key, forHTTPHeaderField: "api-key")
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
 
         if let jsonBody {

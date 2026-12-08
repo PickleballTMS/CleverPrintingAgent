@@ -1,8 +1,13 @@
 import SwiftUI
+import AppKit
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @State private var isTesting = false
+    /// Local drafts so SecureField/TextField values commit even if focus hasn't left the field yet.
+    @State private var draftServerUrl: String = ""
+    @State private var draftApiKey: String = ""
+    @State private var showApiKey = false
 
     private let sidebarWidth: CGFloat = 300
 
@@ -23,11 +28,20 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            draftServerUrl = model.config.serverBaseUrl
+            draftApiKey = model.config.apiKey
             model.refreshPrinters()
             if !model.config.serverBaseUrl.isEmpty && !model.config.apiKey.isEmpty {
                 model.start()
             }
         }
+    }
+
+    private func commitDrafts() {
+        // Force SecureField/TextField to flush into @State before we read them
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        model.config.serverBaseUrl = draftServerUrl
+        model.config.apiKey = draftApiKey
     }
 
     // MARK: - Header (Electron-style top bar)
@@ -98,12 +112,23 @@ struct ContentView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     labeledField("Server URL") {
-                        TextField("https://www.cleverpickleball.com", text: $model.config.serverBaseUrl)
+                        TextField("https://www.cleverpickleball.com", text: $draftServerUrl)
                             .textFieldStyle(.roundedBorder)
                     }
-                    labeledField("API Key") {
-                        SecureField("Tournament print API key", text: $model.config.apiKey)
-                            .textFieldStyle(.roundedBorder)
+                    labeledField("API Key (full pk_live_… key)") {
+                        HStack(spacing: 6) {
+                            if showApiKey {
+                                TextField("pk_live_...", text: $draftApiKey)
+                                    .textFieldStyle(.roundedBorder)
+                            } else {
+                                SecureField("pk_live_...", text: $draftApiKey)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            Button(showApiKey ? "Hide" : "Show") {
+                                showApiKey.toggle()
+                            }
+                            .controlSize(.small)
+                        }
                     }
                     labeledField("Poll interval (sec)") {
                         Stepper(
@@ -122,12 +147,14 @@ struct ContentView: View {
 
                     HStack(spacing: 8) {
                         Button("Save") {
+                            commitDrafts()
                             model.saveConfig()
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
 
                         Button(isTesting ? "Testing..." : "Test") {
+                            commitDrafts()
                             isTesting = true
                             Task {
                                 await model.testConnection()
@@ -165,10 +192,13 @@ struct ContentView: View {
                             .controlSize(.small)
                             .keyboardShortcut(".", modifiers: [.command])
                     } else {
-                        Button("Start agent") { model.start() }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .keyboardShortcut("r", modifiers: [.command])
+                        Button("Start agent") {
+                            commitDrafts()
+                            model.start()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .keyboardShortcut("r", modifiers: [.command])
                     }
 
                     Button("Clear completed") {
