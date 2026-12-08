@@ -118,6 +118,8 @@ final class TMSClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("CleverPrintingAgent/\(config.agentVersion)", forHTTPHeaderField: "User-Agent")
+        // localtunnel (loca.lt) interstitial bypass when testing via public tunnels
+        request.setValue("true", forHTTPHeaderField: "Bypass-Tunnel-Reminder")
         // Send several header names; some proxies strip Authorization
         request.setValue(key, forHTTPHeaderField: "X-API-Key")
         request.setValue(key, forHTTPHeaderField: "x-api-key")
