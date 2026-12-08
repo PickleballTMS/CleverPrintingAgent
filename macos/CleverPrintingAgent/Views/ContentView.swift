@@ -37,7 +37,8 @@ struct ContentView: View {
                         Text(name).tag(name)
                     }
                 }
-                .onChange(of: model.config.defaultPrinter) { _, _ in
+                // macOS 13-compatible onChange (two-parameter form needs macOS 14+)
+                .onChange(of: model.config.defaultPrinter) { _ in
                     model.saveConfig()
                 }
             }
