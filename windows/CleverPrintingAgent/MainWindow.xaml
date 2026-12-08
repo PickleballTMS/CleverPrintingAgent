@@ -1,0 +1,64 @@
+<Window x:Class="CleverPrintingAgent.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Clever Printing Agent"
+        Height="560"
+        Width="820"
+        MinHeight="480"
+        MinWidth="700">
+  <DockPanel Margin="16">
+    <StackPanel DockPanel.Dock="Top" Orientation="Vertical" Margin="0,0,0,12">
+      <DockPanel>
+        <StackPanel>
+          <TextBlock Text="Clever Printing Agent" FontSize="20" FontWeight="SemiBold" />
+          <TextBlock x:Name="StatusText" Text="Idle" Foreground="Gray" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="StartButton" Content="Start" Width="88" Margin="0,0,8,0" Click="Start_Click" />
+          <Button x:Name="StopButton" Content="Stop" Width="88" IsEnabled="False" Click="Stop_Click" />
+        </StackPanel>
+      </DockPanel>
+      <TextBlock x:Name="ErrorText" Foreground="DarkRed" TextWrapping="Wrap" Margin="0,8,0,0" />
+    </StackPanel>
+
+    <GroupBox Header="Configuration" DockPanel.Dock="Top" Margin="0,0,0,12" Padding="8">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="140" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Server base URL" VerticalAlignment="Center" />
+        <TextBox x:Name="ServerUrlBox" Grid.Column="1" Margin="0,4" />
+
+        <TextBlock Text="API key" Grid.Row="1" VerticalAlignment="Center" />
+        <PasswordBox x:Name="ApiKeyBox" Grid.Row="1" Grid.Column="1" Margin="0,4" />
+
+        <TextBlock Text="Default printer" Grid.Row="2" VerticalAlignment="Center" />
+        <ComboBox x:Name="PrinterBox" Grid.Row="2" Grid.Column="1" Margin="0,4" IsEditable="False" />
+
+        <Button Grid.Row="3" Grid.Column="1" Content="Save settings" HorizontalAlignment="Left" Width="120" Margin="0,8,0,0" Click="Save_Click" />
+      </Grid>
+    </GroupBox>
+
+    <GroupBox Header="Recent jobs" Padding="8">
+      <DataGrid x:Name="JobsGrid"
+                AutoGenerateColumns="False"
+                IsReadOnly="True"
+                HeadersVisibility="Column"
+                CanUserAddRows="False">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="Match" Binding="{Binding Label}" Width="*" />
+          <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" />
+          <DataGridTextColumn Header="Error" Binding="{Binding Error}" Width="2*" />
+        </DataGrid.Columns>
+      </DataGrid>
+    </GroupBox>
+  </DockPanel>
+</Window>
