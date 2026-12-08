@@ -5,60 +5,40 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Clever Printing Agent")
-                        .font(.title2.bold())
-                    Text(model.connectionStatus)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if model.isRunning {
-                    Button("Stop") { model.stop() }
-                        .keyboardShortcut(".", modifiers: [.command])
-                } else {
-                    Button("Start") { model.start() }
-                        .keyboardShortcut("r", modifiers: [.command])
-                        .buttonStyle(.borderedProminent)
-                }
-                Button("Refresh printers") { model.refreshPrinters() }
-            }
+            header
 
             if let error = model.lastError {
                 Text(error)
-                    .foregroundStyle(.red)
+                    .foregroundColor(.red)
                     .textSelection(.enabled)
             }
 
-            GroupBox("Printer") {
-                Picker("Default printer", selection: $model.config.defaultPrinter) {
+            GroupBox(label: Text("Printer")) {
+                Picker("Default printer", selection: printerSelection) {
                     Text("System default").tag("")
                     ForEach(model.printers, id: \.self) { name in
                         Text(name).tag(name)
                     }
                 }
-                // macOS 13-compatible onChange (two-parameter form needs macOS 14+)
-                .onChange(of: model.config.defaultPrinter) { _ in
-                    model.saveConfig()
-                }
             }
 
-            GroupBox("Recent jobs") {
+            GroupBox(label: Text("Recent jobs")) {
                 if model.jobs.isEmpty {
-                    Text("No jobs yet. Waiting for pending scorecards from TMS…")
-                        .foregroundStyle(.secondary)
+                    Text("No jobs yet. Waiting for pending scorecards from TMS...")
+                        .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 8)
                 } else {
-                    Table(model.jobs) {
-                        TableColumn("Match") { job in Text                            Text(job.label)
-                        }
-                        TableColumn("Status") { job in
+                    List(model.jobs) { job in
+                        HStack {
+                            Text(job.label)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             Text(job.status.rawValue)
-                        }
-                        TableColumn("Error") { job in
+                                .foregroundColor(.secondary)
+                                .frame(width: 90, alignment: .leading)
                             Text(job.error ?? "")
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .frame(minHeight: 240)
@@ -72,5 +52,37 @@ struct ContentView: View {
                 model.start()
             }
         }
+    }
+
+    private var header: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Clever Printing Agent")
+                    .font(.title2.bold())
+                Text(model.connectionStatus)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            if model.isRunning {
+                Button("Stop") { model.stop() }
+                    .keyboardShortcut(".", modifiers: [.command])
+            } else {
+                Button("Start") { model.start() }
+                    .keyboardShortcut("r", modifiers: [.command])
+                    .buttonStyle(.borderedProminent)
+            }
+            Button("Refresh printers") { model.refreshPrinters() }
+        }
+    }
+
+    /// Binding that persists printer choice without ViewBuilder modifier chaining issues.
+    private var printerSelection: Binding<String> {
+        Binding(
+            get: { model.config.defaultPrinter },
+            set: { newValue in
+                model.config.defaultPrinter = newValue
+                model.saveConfig()
+            }
+        )
     }
 }
