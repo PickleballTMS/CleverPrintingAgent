@@ -1,0 +1,72 @@
+name: Build native agents
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: macos
+        run: xcodegen generate
+      - name: Build
+        working-directory: macos
+        run: |
+          xcodebuild \
+            -project CleverPrintingAgent.xcodeproj \
+            -scheme CleverPrintingAgent \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Package DMG
+        working-directory: macos
+        run: |
+          APP="build/Build/Products/Release/Clever Printing Agent.app"
+          test -d "$APP"
+          mkdir -p dist
+          hdiutil create -volname "CleverPrintingAgent" -srcfolder "$APP" -ov -format UDZO dist/CleverPrintingAgent-mac.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CleverPrintingAgent-mac
+          path: macos/dist/CleverPrintingAgent-mac.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish
+        working-directory: windows/CleverPrintingAgent
+        run: |
+          dotnet publish -c Release -r win-x64 --self-contained true -o ../../dist/win
+          Copy-Item ../../dist/win/CleverPrintingAgent.exe ../../dist/CleverPrintingAgent-win.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CleverPrintingAgent-win
+          path: dist/CleverPrintingAgent-win.exe
+
+  release:
+    needs: [macos, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            CleverPrintingAgent-mac/CleverPrintingAgent-mac.dmg
+            CleverPrintingAgent-win/CleverPrintingAgent-win.exe

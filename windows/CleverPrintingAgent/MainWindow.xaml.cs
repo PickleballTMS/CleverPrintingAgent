@@ -1,0 +1,304 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using CleverPrintingAgent.Models;
+using CleverPrintingAgent.Services;
+
+namespace CleverPrintingAgent;
+
+public partial class MainWindow : Window
+{
+    private readonly ConfigStore _configStore = new();
+    private readonly TmsClient _client = new();
+    private readonly PrintSpooler _spooler = new();
+    private readonly ObservableCollection<LocalPrintJob> _jobs = new();
+    private AgentConfig _config;
+    private CancellationTokenSource? _cts;
+    private readonly HashSet<string> _inFlight = new();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _config = _configStore.Load();
+        ServerUrlBox.Text = _config.ServerBaseUrl;
+        ApiKeyBox.Password = _config.ApiKey;
+        JobsGrid.ItemsSource = _jobs;
+        ReloadPrinters();
+        RefreshStatusUi();
+        if (!string.IsNullOrWhiteSpace(_config.ServerBaseUrl) &&
+            !string.IsNullOrWhiteSpace(_config.ApiKey))
+        {
+            StartAgent();
+        }
+    }
+
+    private void ReloadPrinters()
+    {
+        PrinterBox.Items.Clear();
+        PrinterBox.Items.Add("(System default)");
+        foreach (var name in PrinterService.GetPrinterNames())
+        {
+            PrinterBox.Items.Add(name);
+        }
+        if (!string.IsNullOrWhiteSpace(_config.DefaultPrinter) &&
+            PrinterBox.Items.Contains(_config.DefaultPrinter))
+        {
+            PrinterBox.SelectedItem = _config.DefaultPrinter;
+        }
+        else
+        {
+            PrinterBox.SelectedIndex = 0;
+        }
+        RefreshStatusUi();
+    }
+
+    private void RefreshStatusUi()
+    {
+        JobsCountText.Text = _jobs.Count.ToString();
+        JobsHeaderCount.Text = $"{_jobs.Count} total";
+        ProcessingText.Text = StartButton.IsEnabled ? "No" : "Yes";
+        DefaultPrinterText.Text = _config.DefaultPrinter is { Length: > 0 }
+            ? _config.DefaultPrinter
+            : "System default";
+    }
+
+    private void SetStatus(string text, bool running, bool error = false)
+    {
+        StatusText.Text = text;
+        StatusDot.Fill = error
+            ? new SolidColorBrush(Color.FromRgb(239, 68, 68))
+            : running
+                ? new SolidColorBrush(Color.FromRgb(74, 222, 128))
+                : new SolidColorBrush(Color.FromRgb(255, 215, 0));
+        RefreshStatusUi();
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyUiToConfig();
+        _configStore.Save(_config);
+        SetStatus("Settings saved", running: !StartButton.IsEnabled);
+        ErrorText.Text = string.Empty;
+    }
+
+    private async void Test_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyUiToConfig();
+        try
+        {
+            await _client.SendHeartbeatAsync(_config, "online");
+            SetStatus("Connected", running: false);
+            ErrorText.Text = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Connection failed", running: false, error: true);
+            ErrorText.Text = ex.Message;
+        }
+    }
+
+    private void RefreshPrinters_Click(object sender, RoutedEventArgs e) => ReloadPrinters();
+
+    private void ClearCompleted_Click(object sender, RoutedEventArgs e)
+    {
+        for (var i = _jobs.Count - 1; i >= 0; i--)
+        {
+            if (_jobs[i].Status == "completed")
+            {
+                _jobs.RemoveAt(i);
+            }
+        }
+        RefreshStatusUi();
+    }
+
+    private void Start_Click(object sender, RoutedEventArgs e) => StartAgent();
+
+    private void Stop_Click(object sender, RoutedEventArgs e) => StopAgent();
+
+    private void ApplyUiToConfig()
+    {
+        _config.ServerBaseUrl = ServerUrlBox.Text.Trim();
+        _config.ApiKey = ApiKeyBox.Password.Trim();
+        _config.DefaultPrinter = PrinterBox.SelectedIndex <= 0
+            ? string.Empty
+            : PrinterBox.SelectedItem?.ToString() ?? string.Empty;
+    }
+
+    private void StartAgent()
+    {
+        ApplyUiToConfig();
+        if (string.IsNullOrWhiteSpace(_config.ServerBaseUrl) ||
+            string.IsNullOrWhiteSpace(_config.ApiKey))
+        {
+            ErrorText.Text = "Set server URL and API key first.";
+            SetStatus("Not configured", running: false, error: true);
+            return;
+        }
+
+        _configStore.Save(_config);
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        StartButton.IsEnabled = false;
+        StopButton.IsEnabled = true;
+        ErrorText.Text = string.Empty;
+        SetStatus("Starting", running: true);
+        _ = RunLoopsAsync(_cts.Token);
+    }
+
+    private void StopAgent()
+    {
+        _cts?.Cancel();
+        StartButton.IsEnabled = true;
+        StopButton.IsEnabled = false;
+        SetStatus("Stopped", running: false);
+        _ = _client.SendHeartbeatAsync(_config, "offline");
+    }
+
+    private async Task RunLoopsAsync(CancellationToken token)
+    {
+        var poll = PollLoopAsync(token);
+        var heartbeat = HeartbeatLoopAsync(token);
+        await Task.WhenAll(poll, heartbeat);
+    }
+
+    private async Task HeartbeatLoopAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                await _client.SendHeartbeatAsync(_config, "online", token);
+                Dispatcher.Invoke(() =>
+                {
+                    SetStatus("Online", running: true);
+                    ErrorText.Text = string.Empty;
+                });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    SetStatus("Heartbeat error", running: true, error: true);
+                    ErrorText.Text = ex.Message;
+                });
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(15, _config.HeartbeatIntervalSeconds)), token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task PollLoopAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var remoteJobs = await _client.FetchPendingJobsAsync(_config, token);
+                Dispatcher.Invoke(() => SetStatus($"Online ({remoteJobs.Count} pending)", running: true));
+
+                foreach (var remote in remoteJobs)
+                {
+                    if (_inFlight.Contains(remote.Id) ||
+                        _jobs.Any(j => j.ServerJobId == remote.Id && j.Status != "failed"))
+                    {
+                        continue;
+                    }
+
+                    _inFlight.Add(remote.Id);
+                    var local = new LocalPrintJob
+                    {
+                        Id = Guid.NewGuid().ToString("N"),
+                        ServerJobId = remote.Id,
+                        PdfUrl = remote.PdfUrl,
+                        Label = remote.MatchIdentifier ?? remote.DivisionName ?? remote.Id,
+                        Status = "queued",
+                    };
+                    Dispatcher.Invoke(() =>
+                    {
+                        _jobs.Insert(0, local);
+                        RefreshStatusUi();
+                    });
+                    _ = ProcessJobAsync(local, token);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    SetStatus("Poll error", running: true, error: true);
+                    ErrorText.Text = ex.Message;
+                });
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(2, _config.PollIntervalSeconds)), token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task ProcessJobAsync(LocalPrintJob job, CancellationToken token)
+    {
+        try
+        {
+            UpdateJob(job.Id, j => j.Status = "printing");
+            var pdfPath = await _client.DownloadPdfAsync(job.PdfUrl, token);
+            await _spooler.PrintPdfAsync(
+                pdfPath,
+                string.IsNullOrWhiteSpace(_config.DefaultPrinter) ? null : _config.DefaultPrinter,
+                token);
+            try { File.Delete(pdfPath); } catch { /* ignore */ }
+            UpdateJob(job.Id, j => j.Status = "completed");
+            await _client.UpdateJobStatusAsync(_config, job.ServerJobId, "printed", null, token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            UpdateJob(job.Id, j =>
+            {
+                j.Status = "failed";
+                j.Error = ex.Message;
+            });
+            try
+            {
+                await _client.UpdateJobStatusAsync(_config, job.ServerJobId, "failed", ex.Message, token);
+            }
+            catch { /* ignore */ }
+            Dispatcher.Invoke(() => ErrorText.Text = ex.Message);
+        }
+        finally
+        {
+            _inFlight.Remove(job.ServerJobId);
+            Dispatcher.Invoke(RefreshStatusUi);
+        }
+    }
+
+    private void UpdateJob(string id, Action<LocalPrintJob> mutate)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            var job = _jobs.FirstOrDefault(j => j.Id == id);
+            if (job is null) return;
+            mutate(job);
+            JobsGrid.Items.Refresh();
+            RefreshStatusUi();
+        });
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        StopAgent();
+        base.OnClosed(e);
+    }
+}

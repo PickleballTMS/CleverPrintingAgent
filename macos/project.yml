@@ -1,0 +1,27 @@
+name: CleverPrintingAgent
+options:
+  bundleIdPrefix: com.cleverpickleball
+  deploymentTarget:
+    macOS: "13.0"
+settings:
+  base:
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
+    PRODUCT_BUNDLE_IDENTIFIER: com.cleverpickleball.printingagent
+    INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+    INFOPLIST_KEY_NSPrinterUsageDescription: Clever Printing Agent needs printer access to print tournament scorecards.
+targets:
+  CleverPrintingAgent:
+    type: application
+    platform: macOS
+    sources:
+      - path: CleverPrintingAgent
+    settings:
+      base:
+        PRODUCT_NAME: Clever Printing Agent
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Clever Printing Agent
+        INFOPLIST_KEY_LSPrincipalClass: NSApplication
+        CODE_SIGN_ENTITLEMENTS: CleverPrintingAgent/CleverPrintingAgent.entitlements
+    entitlements:
+      path: CleverPrintingAgent/CleverPrintingAgent.entitlements
