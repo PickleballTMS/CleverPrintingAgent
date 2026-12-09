@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Drawing.Printing;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace CleverPrintingAgent.Services;
@@ -62,7 +62,7 @@ public sealed class PrintSpooler
         try
         {
             // Native Shell print-to verb
-            var result = ShellExecuteEx(new SHELLEXECUTEINFO
+            var info = new SHELLEXECUTEINFO
             {
                 cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
                 fMask = SEE_MASK_NOCLOSEPROCESS,
@@ -70,8 +70,8 @@ public sealed class PrintSpooler
                 lpFile = pdfPath,
                 lpParameters = $"\"{printerName}\"",
                 nShow = SW_HIDE,
-            });
-            return result;
+            };
+            return ShellExecuteEx(ref info);
         }
         catch
         {
@@ -83,15 +83,15 @@ public sealed class PrintSpooler
     {
         try
         {
-            var result = ShellExecuteEx(new SHELLEXECUTEINFO
+            var info = new SHELLEXECUTEINFO
             {
                 cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
                 fMask = SEE_MASK_NOCLOSEPROCESS,
                 lpVerb = "print",
                 lpFile = pdfPath,
                 nShow = SW_HIDE,
-            });
-            return result;
+            };
+            return ShellExecuteEx(ref info);
         }
         catch
         {
