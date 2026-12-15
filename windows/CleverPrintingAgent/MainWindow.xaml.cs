@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CleverPrintingAgent.Models;
 using CleverPrintingAgent.Services;
 
@@ -18,6 +19,9 @@ public partial class MainWindow : Window
     private AgentConfig _config;
     private CancellationTokenSource? _cts;
     private readonly HashSet<string> _inFlight = new();
+    private readonly DispatcherTimer _printerWatchTimer;
+    private int _printerDetailsGeneration;
+    private bool _reloadingPrinters;
 
     public MainWindow()
     {
@@ -26,6 +30,9 @@ public partial class MainWindow : Window
         ServerUrlBox.Text = _config.ServerBaseUrl;
         ApiKeyBox.Password = _config.ApiKey;
         JobsGrid.ItemsSource = _jobs;
+        _printerWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        _printerWatchTimer.Tick += (_, _) => RefreshPrinterDetails();
+        _printerWatchTimer.Start();
         ReloadPrinters();
         RefreshStatusUi();
         if (!string.IsNullOrWhiteSpace(_config.ServerBaseUrl) &&
@@ -37,6 +44,7 @@ public partial class MainWindow : Window
 
     private void ReloadPrinters()
     {
+        _reloadingPrinters = true;
         PrinterBox.Items.Clear();
         PrinterBox.Items.Add("(System default)");
         foreach (var name in PrinterService.GetPrinterNames())
@@ -52,7 +60,101 @@ public partial class MainWindow : Window
         {
             PrinterBox.SelectedIndex = 0;
         }
+        _reloadingPrinters = false;
         RefreshStatusUi();
+        RefreshPrinterDetails();
+    }
+
+    private void PrinterBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_reloadingPrinters)
+        {
+            return;
+        }
+
+        RefreshPrinterDetails();
+    }
+
+    private void RefreshPrinterDetails()
+    {
+        var generation = ++_printerDetailsGeneration;
+        var selected = PrinterBox.SelectedIndex <= 0
+            ? string.Empty
+            : PrinterBox.SelectedItem?.ToString() ?? string.Empty;
+
+        _ = Task.Run(() =>
+        {
+            PrinterDetails? details = null;
+            try
+            {
+                details = PrinterService.GetDetails(selected);
+            }
+            catch
+            {
+                details = null;
+            }
+
+            if (Dispatcher.HasShutdownStarted)
+            {
+                return;
+            }
+
+            try
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    if (generation != _printerDetailsGeneration)
+                    {
+                        return;
+                    }
+
+                    ApplyPrinterDetails(details);
+                });
+            }
+            catch (InvalidOperationException)
+            {
+                // Window is closing.
+            }
+        });
+    }
+
+    private void ApplyPrinterDetails(PrinterDetails? details)
+    {
+        if (details is null)
+        {
+            PrinterDetailsPanel.Visibility = Visibility.Collapsed;
+            PrinterDetailsError.Visibility = Visibility.Visible;
+            return;
+        }
+
+        PrinterDetailsError.Visibility = Visibility.Collapsed;
+        PrinterDetailsPanel.Visibility = Visibility.Visible;
+
+        var color = details.StatusLabel switch
+        {
+            "Online" => Color.FromRgb(22, 163, 74),
+            "Paused" => Color.FromRgb(217, 119, 6),
+            _ => Color.FromRgb(220, 38, 38),
+        };
+        PrinterStatusDot.Fill = new SolidColorBrush(color);
+        PrinterStatusText.Foreground = new SolidColorBrush(color);
+        PrinterStatusText.Text = details.StatusLabel;
+        PrinterDefaultHint.Visibility = details.IsSystemDefault ? Visibility.Visible : Visibility.Collapsed;
+
+        PrinterQueueText.Text = details.QueueState;
+        PrinterConnectionText.Text = details.Connection;
+        PrinterLocationText.Text = details.Location;
+        PrinterLocationRow.Visibility = string.IsNullOrWhiteSpace(details.Location)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        PrinterModelText.Text = details.Model;
+        PrinterModelRow.Visibility = string.IsNullOrWhiteSpace(details.Model)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        PrinterAlertsText.Text = details.AlertSummary;
+        PrinterAlertsRow.Visibility = string.IsNullOrWhiteSpace(details.AlertSummary)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
     }
 
     private void RefreshStatusUi()
@@ -335,6 +437,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _printerWatchTimer.Stop();
         StopAgent();
         base.OnClosed(e);
     }

@@ -178,6 +178,14 @@ struct ContentView: View {
                         .labelsHidden()
                     }
 
+                    if let details = model.selectedPrinter {
+                        printerDetails(details)
+                    } else if model.printerDetailsResolved {
+                        Text("Could not read this printer’s status.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
                     Button("Refresh printers") {
                         model.refreshPrinters()
                     }
@@ -335,6 +343,44 @@ struct ContentView: View {
         }
     }
 
+    private func printerDetails(_ details: PrinterDetails) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(details.isOnline ? onlineColor : offlineColor)
+                    .frame(width: 8, height: 8)
+                Text(details.statusLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(details.isOnline ? onlineColor : offlineColor)
+                if details.isSystemDefault {
+                    Text("system default")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+            statusRow("Queue", details.queueState)
+            statusRow("Connection", details.connection)
+            if !details.location.isEmpty {
+                statusRow("Location", details.location)
+            }
+            if !details.model.isEmpty {
+                statusRow("Model", details.model)
+            }
+            if !details.alertSummary.isEmpty {
+                statusRow("Alerts", details.alertSummary)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private var onlineColor: Color {
+        Color(red: 22 / 255, green: 163 / 255, blue: 74 / 255)
+    }
+
+    private var offlineColor: Color {
+        Color(red: 220 / 255, green: 38 / 255, blue: 38 / 255)
+    }
+
     private func statusRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
@@ -381,6 +427,7 @@ struct ContentView: View {
             set: { newValue in
                 model.config.defaultPrinter = newValue
                 model.saveConfig()
+                model.refreshSelectedPrinter()
             }
         )
     }

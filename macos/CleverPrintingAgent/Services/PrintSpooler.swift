@@ -28,13 +28,16 @@ final class PrintSpooler {
     /// (not merely “left the active queue”) so COMPLETED is not reported when
     /// the printer is offline/disconnected.
     func printPDF(at url: URL, printerName: String?, copies: Int) throws {
-        if let printerName, !printerName.isEmpty {
-            try ensurePrinterReady(printerName: printerName)
-        }
+        // AppKit lists "Canon MF4700 Series"; CUPS queue is Canon_MF4700_Series.
+        // lpstat only reports offline-report on the queue name.
+        let destination = try resolvedQueue(printerName: printerName)
+        try ensurePrinterReady(printerName: destination ?? printerName ?? "")
 
         do {
-            try printWithLP(url: url, printerName: printerName, copies: copies)
+            try printWithLP(url: url, printerName: destination ?? printerName, copies: copies)
             return
+        } catch let error as PrintSpoolerError {
+            throw error
         } catch {
             if Thread.isMainThread {
                 throw error
@@ -239,7 +242,36 @@ final class PrintSpooler {
         throw PrintSpoolerError.timedOut
     }
 
+    /// Map the picker label onto the CUPS queue, and refuse to print when that queue is offline.
+    private func resolvedQueue(printerName: String?) throws -> String? {
+        let requested = printerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let details = PrinterService.details(forDisplayName: requested) else {
+            return requested.isEmpty ? nil : requested
+        }
+        if !details.isOnline {
+            throw PrintSpoolerError.printFailed(
+                "Printer '\(details.model)' is \(details.statusLabel.lowercased()). The job was not printed."
+            )
+        }
+        return details.queueName
+    }
+
     private func ensurePrinterReady(printerName: String) throws {
+        if printerName.isEmpty { return }
+        if let details = PrinterService.details(forDisplayName: printerName) {
+            if !details.isOnline {
+                throw PrintSpoolerError.printFailed(
+                    "Printer '\(details.model)' is \(details.statusLabel.lowercased()). The job was not printed."
+                )
+            }
+            if !details.isEnabled {
+                throw PrintSpoolerError.printFailed(
+                    "Printer '\(details.model)' is disabled — check System Settings → Printers"
+                )
+            }
+            return
+        }
+
         let accepting = try runCommandCapture(
             "/usr/bin/lpstat",
             arguments: ["-a", printerName]

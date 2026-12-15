@@ -229,7 +229,12 @@ public sealed class PrintSpooler
 
         try
         {
-            var status = GetPrinterStatus(handle);
+            var (status, attributes) = GetPrinterStatus(handle);
+            if ((attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE) != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Printer '{printerName}' is offline. The job was not printed.");
+            }
             if ((status & OfflinePrinterStatusBits) != 0)
             {
                 throw new InvalidOperationException(
@@ -243,12 +248,12 @@ public sealed class PrintSpooler
         }
     }
 
-    private static uint GetPrinterStatus(IntPtr handle)
+    private static (uint Status, uint Attributes) GetPrinterStatus(IntPtr handle)
     {
         GetPrinter(handle, 2, IntPtr.Zero, 0, out var needed);
         if (needed == 0)
         {
-            return 0;
+            return (0, 0);
         }
 
         var buffer = Marshal.AllocHGlobal((int)needed);
@@ -256,11 +261,11 @@ public sealed class PrintSpooler
         {
             if (!GetPrinter(handle, 2, buffer, needed, out needed))
             {
-                return 0;
+                return (0, 0);
             }
 
             var info = Marshal.PtrToStructure<PRINTER_INFO_2>(buffer);
-            return info.Status;
+            return (info.Status, info.Attributes);
         }
         finally
         {
@@ -385,6 +390,8 @@ public sealed class PrintSpooler
     private const uint FailureStatusBits =
         JOB_STATUS_ERROR | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT |
         JOB_STATUS_USER_INTERVENTION | JOB_STATUS_BLOCKED_DEVQ;
+
+    private const uint PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x00000400;
 
     private const uint PRINTER_STATUS_ERROR = 0x00000002;
     private const uint PRINTER_STATUS_PAPER_JAM = 0x00000008;

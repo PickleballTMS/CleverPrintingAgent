@@ -6,6 +6,8 @@ final class AppModel: ObservableObject {
     @Published var config: AgentConfig
     @Published var jobs: [LocalPrintJob] = []
     @Published var printers: [String] = []
+    @Published var selectedPrinter: PrinterDetails?
+    @Published var printerDetailsResolved = false
     @Published var connectionStatus: String = "Idle"
     @Published var lastError: String?
     @Published var isRunning: Bool = false
@@ -15,6 +17,8 @@ final class AppModel: ObservableObject {
     private let spooler: PrintSpooler
     private var pollTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
+    private var printerWatchTask: Task<Void, Never>?
+    private var printerWatchGeneration = 0
 
     init() {
         let loaded = ConfigStore().load()
@@ -22,6 +26,7 @@ final class AppModel: ObservableObject {
         self.client = TMSClient()
         self.spooler = PrintSpooler()
         refreshPrinters()
+        watchPrinterStatus()
     }
 
     func saveConfig() {
@@ -33,6 +38,32 @@ final class AppModel: ObservableObject {
         printers = PrinterService.availablePrinters()
         if config.defaultPrinter.isEmpty, let first = printers.first {
             config.defaultPrinter = first
+        }
+        refreshSelectedPrinter()
+    }
+
+    func refreshSelectedPrinter() {
+        printerWatchGeneration += 1
+        let generation = printerWatchGeneration
+        let name = config.defaultPrinter
+        Task {
+            let details = await Task.detached(priority: .utility) {
+                PrinterService.details(forDisplayName: name)
+            }.value
+            guard generation == self.printerWatchGeneration else { return }
+            self.selectedPrinter = details
+            self.printerDetailsResolved = true
+        }
+    }
+
+    private func watchPrinterStatus() {
+        printerWatchTask?.cancel()
+        printerWatchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard let self else { return }
+                self.refreshSelectedPrinter()
+            }
         }
     }
 

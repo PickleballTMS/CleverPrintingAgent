@@ -78,7 +78,46 @@
             <StackPanel>
               <TextBlock Text="Printer" FontWeight="SemiBold" Margin="0,0,0,8" />
               <TextBlock Text="Default printer" FontSize="11" Foreground="Gray" Margin="0,0,0,4" />
-              <ComboBox x:Name="PrinterBox" Margin="0,0,0,10" />
+              <ComboBox x:Name="PrinterBox" Margin="0,0,0,10" SelectionChanged="PrinterBox_SelectionChanged" />
+              <StackPanel x:Name="PrinterDetailsPanel" Margin="0,0,0,10" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                  <Ellipse x:Name="PrinterStatusDot" Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center" />
+                  <TextBlock x:Name="PrinterStatusText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock x:Name="PrinterDefaultHint"
+                             Text="system default"
+                             FontSize="11"
+                             Foreground="Gray"
+                             Margin="8,0,0,0"
+                             VerticalAlignment="Center"
+                             Visibility="Collapsed" />
+                </StackPanel>
+                <DockPanel Margin="0,2">
+                  <TextBlock Text="Queue" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterQueueText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" />
+                </DockPanel>
+                <DockPanel Margin="0,2">
+                  <TextBlock Text="Connection" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterConnectionText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" />
+                </DockPanel>
+                <DockPanel x:Name="PrinterLocationRow" Margin="0,2">
+                  <TextBlock Text="Location" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterLocationText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <DockPanel x:Name="PrinterModelRow" Margin="0,2">
+                  <TextBlock Text="Model" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterModelText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <DockPanel x:Name="PrinterAlertsRow" Margin="0,2">
+                  <TextBlock Text="Alerts" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterAlertsText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </StackPanel>
+              <TextBlock x:Name="PrinterDetailsError"
+                         Text="Could not read this printer's status."
+                         FontSize="11"
+                         Foreground="Gray"
+                         Margin="0,0,0,10"
+                         Visibility="Collapsed" />
               <Button Content="Refresh printers" HorizontalAlignment="Left" Click="RefreshPrinters_Click" />
             </StackPanel>
           </Border>
