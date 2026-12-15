@@ -47,7 +47,16 @@ struct ContentView: View {
     // MARK: - Header (Electron-style top bar)
 
     private var headerBar: some View {
-        HStack {
+        HStack(spacing: 12) {
+            Image("AppLogo")
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                .accessibilityHidden(true)
+
             Text("Clever Printing Agent")
                 .font(.title2.bold())
                 .foregroundColor(.white)

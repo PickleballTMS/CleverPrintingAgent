@@ -22,6 +22,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Clever Printing Agent
         INFOPLIST_KEY_LSPrincipalClass: NSApplication
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: CleverPrintingAgent/CleverPrintingAgent.entitlements
     entitlements:
       path: CleverPrintingAgent/CleverPrintingAgent.entitlements
