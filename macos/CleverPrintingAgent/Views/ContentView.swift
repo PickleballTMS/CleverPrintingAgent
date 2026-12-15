@@ -98,7 +98,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 16) {
                 sidebarCard(title: "Spooler Status") {
                     statusRow("Queue / jobs", "\(model.jobs.count)")
-                    statusRow("Processing", model.isRunning ? "Yes" : "No")
+                    statusRow("Agent running", model.isRunning ? "Yes" : "No")
                     statusRow(
                         "Default printer",
                         model.config.defaultPrinter.isEmpty ? "System default" : model.config.defaultPrinter
