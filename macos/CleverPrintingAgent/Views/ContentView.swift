@@ -260,9 +260,35 @@ struct ContentView: View {
                                 .foregroundColor(jobStatusColor(job.status))
                                 .cornerRadius(6)
                         }
-                        Text("Job \(job.serverJobId)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+
+                        if let tournamentName = job.tournamentName, !tournamentName.isEmpty {
+                            jobLinkRow(
+                                title: "Tournament",
+                                name: tournamentName,
+                                urlString: job.tournamentUrl
+                            )
+                        }
+
+                        if let bracketName = job.bracketName, !bracketName.isEmpty {
+                            jobLinkRow(
+                                title: "Bracket",
+                                name: bracketName,
+                                urlString: job.bracketUrl
+                            )
+                        }
+
+                        HStack(spacing: 12) {
+                            Text("Job \(job.serverJobId)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            Spacer()
+                            if let pdfURL = URL(string: job.pdfUrl) {
+                                Link("View PDF", destination: pdfURL)
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+
                         if let error = job.error, !error.isEmpty {
                             Text(error)
                                 .font(.caption)
@@ -327,6 +353,25 @@ struct ContentView: View {
         case .printing: return .blue
         case .completed: return .green
         case .failed: return .red
+        }
+    }
+
+    @ViewBuilder
+    private func jobLinkRow(title: String, name: String, urlString: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(title):")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            if let urlString, let url = URL(string: urlString) {
+                Link(name, destination: url)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+            } else {
+                Text(name)
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+            }
         }
     }
 

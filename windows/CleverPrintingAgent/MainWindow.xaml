@@ -111,9 +111,27 @@
                   GridLinesVisibility="Horizontal"
                   BorderThickness="0">
           <DataGrid.Columns>
-            <DataGridTextColumn Header="Match" Binding="{Binding Label}" Width="2*" />
-            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" />
-            <DataGridTextColumn Header="Error" Binding="{Binding Error}" Width="2*" />
+            <DataGridTextColumn Header="Match" Binding="{Binding Label}" Width="1.4*" />
+            <DataGridHyperlinkColumn Header="Tournament"
+                                    Binding="{Binding TournamentUrl}"
+                                    ContentBinding="{Binding TournamentName}"
+                                    Width="1.2*" />
+            <DataGridHyperlinkColumn Header="Bracket"
+                                    Binding="{Binding BracketUrl}"
+                                    ContentBinding="{Binding BracketName}"
+                                    Width="1.2*" />
+            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90" />
+            <DataGridTemplateColumn Header="PDF" Width="70">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Button Content="View"
+                          Padding="6,2"
+                          Tag="{Binding PdfUrl}"
+                          Click="ViewPdf_Click" />
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn Header="Error" Binding="{Binding Error}" Width="*" />
           </DataGrid.Columns>
         </DataGrid>
       </DockPanel>

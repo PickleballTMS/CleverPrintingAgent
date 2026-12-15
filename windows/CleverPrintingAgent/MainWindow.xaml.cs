@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using CleverPrintingAgent.Models;
 using CleverPrintingAgent.Services;
@@ -112,6 +114,27 @@ public partial class MainWindow : Window
         RefreshStatusUi();
     }
 
+    private void ViewPdf_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string pdfUrl } || string.IsNullOrWhiteSpace(pdfUrl))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = pdfUrl,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = $"Could not open PDF: {ex.Message}";
+        }
+    }
+
     private void Start_Click(object sender, RoutedEventArgs e) => StartAgent();
 
     private void Stop_Click(object sender, RoutedEventArgs e) => StopAgent();
@@ -218,7 +241,21 @@ public partial class MainWindow : Window
                         Id = Guid.NewGuid().ToString("N"),
                         ServerJobId = remote.Id,
                         PdfUrl = remote.PdfUrl,
-                        Label = remote.MatchIdentifier ?? remote.DivisionName ?? remote.Id,
+                        Label = remote.MatchIdentifier
+                            ?? remote.BracketName
+                            ?? remote.DivisionName
+                            ?? remote.Id,
+                        TournamentId = remote.TournamentId,
+                        TournamentName = remote.TournamentName,
+                        TournamentUrl = JobLinkBuilder.TournamentUrl(
+                            _config.ServerBaseUrl,
+                            remote.TournamentId),
+                        EventId = remote.EventId,
+                        BracketName = remote.BracketName ?? remote.DivisionName,
+                        BracketUrl = JobLinkBuilder.BracketUrl(
+                            _config.ServerBaseUrl,
+                            remote.TournamentId,
+                            remote.EventId),
                         Status = "queued",
                     };
                     Dispatcher.Invoke(() =>

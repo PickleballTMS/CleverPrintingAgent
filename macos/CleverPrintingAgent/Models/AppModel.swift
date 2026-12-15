@@ -128,11 +128,26 @@ final class AppModel: ObservableObject {
                 if jobs.contains(where: { $0.serverJobId == remote.id && $0.status != .failed }) {
                     continue
                 }
+                let tournamentId = remote.tournamentId
+                let eventId = remote.eventId
                 let local = LocalPrintJob(
                     id: UUID().uuidString,
                     serverJobId: remote.id,
                     pdfUrl: remote.pdfUrl,
-                    label: remote.matchIdentifier ?? remote.divisionName ?? remote.id,
+                    label: remote.matchIdentifier ?? remote.bracketName ?? remote.divisionName ?? remote.id,
+                    tournamentId: tournamentId,
+                    tournamentName: remote.tournamentName,
+                    tournamentUrl: JobLinkBuilder.tournamentURL(
+                        serverBaseUrl: config.serverBaseUrl,
+                        tournamentId: tournamentId
+                    ),
+                    eventId: eventId,
+                    bracketName: remote.bracketName ?? remote.divisionName,
+                    bracketUrl: JobLinkBuilder.bracketURL(
+                        serverBaseUrl: config.serverBaseUrl,
+                        tournamentId: tournamentId,
+                        eventId: eventId
+                    ),
                     status: .queued,
                     createdAt: Date()
                 )
