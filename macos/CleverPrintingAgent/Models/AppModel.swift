@@ -149,11 +149,12 @@ final class AppModel: ObservableObject {
         updateJob(job.id) { $0.status = .printing }
         do {
             let pdfURL = try await client.downloadPDF(from: job.pdfUrl)
-            try spooler.printPDF(
-                at: pdfURL,
-                printerName: config.defaultPrinter.isEmpty ? nil : config.defaultPrinter,
-                copies: 1
-            )
+            let printerName = config.defaultPrinter.isEmpty ? nil : config.defaultPrinter
+            // Never print on the MainActor — NSPrintOperation + semaphore deadlocks the UI
+            // and leaves jobs stuck on PRINTING.
+            try await Task.detached(priority: .userInitiated) { [spooler] in
+                try spooler.printPDF(at: pdfURL, printerName: printerName, copies: 1)
+            }.value
             try? FileManager.default.removeItem(at: pdfURL)
             updateJob(job.id) { $0.status = .completed }
             _ = try? await client.updateJobStatus(
