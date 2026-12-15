@@ -38,6 +38,8 @@ xcodegen generate
 open CleverPrintingAgent.xcodeproj
 ```
 
+After pulling logo/icon changes, regenerate the Xcode project (`xcodegen generate`), clean build folder in Xcode, then run again. If the Dock still shows the generic grid icon, quit the agent and run `killall Dock`.
+
 ### Windows
 
 ```powershell

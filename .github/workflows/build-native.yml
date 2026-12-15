@@ -29,6 +29,15 @@ jobs:
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_ALLOWED=NO
+      - name: Verify app icon is embedded
+        working-directory: macos
+        run: |
+          APP="build/Build/Products/Release/Clever Printing Agent.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$APP/Contents/Info.plist" | grep -q AppIcon
+          test -f "$APP/Contents/Resources/Assets.car"
+          # Legacy thinned icns may also be present; either Assets.car or AppIcon.icns is required.
+          ls -la "$APP/Contents/Resources/" | tee /dev/stderr
       - name: Package DMG
         working-directory: macos
         run: |
