@@ -50,7 +50,7 @@
                 <TextBlock x:Name="JobsCountText" Text="0" HorizontalAlignment="Right" FontWeight="Medium" />
               </DockPanel>
               <DockPanel Margin="0,2">
-                <TextBlock Text="Processing" Foreground="Gray" />
+                <TextBlock Text="Agent running" Foreground="Gray" />
                 <TextBlock x:Name="ProcessingText" Text="No" HorizontalAlignment="Right" FontWeight="Medium" />
               </DockPanel>
               <DockPanel Margin="0,2">
