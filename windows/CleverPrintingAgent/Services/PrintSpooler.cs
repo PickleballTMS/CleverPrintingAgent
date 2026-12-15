@@ -7,13 +7,15 @@ namespace CleverPrintingAgent.Services;
 
 /// <summary>
 /// Native Windows PDF printing without Electron/Sumatra bundling.
-/// Submits via Shell print, then waits for the Winspool job to leave the
-/// active queue so COMPLETED means the printer finished (or the job failed),
-/// not merely that Windows accepted the spool file.
+/// Submits via Shell print, then requires a real Winspool job that reaches
+/// JOB_STATUS_PRINTED (or fails on offline/error). An empty/missing queue after
+/// submit is treated as failure — not COMPLETED — so a disconnected printer
+/// cannot report success.
 /// </summary>
 public sealed class PrintSpooler
 {
     private static readonly TimeSpan CompletionTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan JobAppearTimeout = TimeSpan.FromSeconds(30);
 
     public Task PrintPdfAsync(string pdfPath, string? printerName, CancellationToken token = default)
     {
@@ -26,10 +28,13 @@ public sealed class PrintSpooler
         {
             token.ThrowIfCancellationRequested();
 
-            var targetPrinter = ResolvePrinterName(printerName);
-            var beforeJobs = targetPrinter is null
-                ? Array.Empty<uint>()
-                : SnapshotJobIds(targetPrinter);
+            var targetPrinter = ResolvePrinterName(printerName)
+                ?? throw new InvalidOperationException(
+                    "No printer selected and no default printer is configured");
+
+            EnsurePrinterReady(targetPrinter);
+
+            var beforeJobs = SnapshotJobIds(targetPrinter);
 
             var submitted = false;
             if (!string.IsNullOrWhiteSpace(printerName))
@@ -50,13 +55,6 @@ public sealed class PrintSpooler
             if (!submitted)
             {
                 throw new InvalidOperationException("Failed to submit PDF to the Windows print spooler");
-            }
-
-            if (targetPrinter is null)
-            {
-                // No printer handle to watch — fall back to a short settle delay.
-                token.WaitHandle.WaitOne(TimeSpan.FromSeconds(3));
-                return;
             }
 
             WaitForSpoolerCompletion(targetPrinter, beforeJobs, Path.GetFileName(pdfPath), token);
@@ -149,12 +147,14 @@ public sealed class PrintSpooler
         CancellationToken token)
     {
         var deadline = DateTime.UtcNow + CompletionTimeout;
+        var appearDeadline = DateTime.UtcNow + JobAppearTimeout;
         uint? trackedJobId = null;
+        var sawPrinted = false;
 
-        // Wait briefly for the new spool job to appear after ShellExecute returns.
-        while (DateTime.UtcNow < deadline)
+        while (DateTime.UtcNow < appearDeadline && DateTime.UtcNow < deadline)
         {
             token.ThrowIfCancellationRequested();
+            EnsurePrinterReady(printerName);
             var jobs = EnumerateJobs(printerName);
             trackedJobId = FindNewJobId(jobs, beforeJobs, documentHint);
             if (trackedJobId is not null)
@@ -167,27 +167,35 @@ public sealed class PrintSpooler
 
         if (trackedJobId is null)
         {
-            // Never observed a spool entry; avoid hanging forever on COMPLETED-too-early.
-            // Require the queue to be idle before returning.
-            WaitUntilQueueIdle(printerName, deadline, token);
-            return;
+            throw new InvalidOperationException(
+                $"Print job never appeared in the Windows spooler for '{printerName}' " +
+                "(is the printer connected / online?)");
         }
 
         while (DateTime.UtcNow < deadline)
         {
             token.ThrowIfCancellationRequested();
+            EnsurePrinterReady(printerName);
+
             var jobs = EnumerateJobs(printerName);
             var job = jobs.FirstOrDefault(j => j.JobId == trackedJobId.Value);
             if (job is null)
             {
-                // Job left the active queue — finished, deleted, or printed.
-                return;
+                if (sawPrinted)
+                {
+                    return;
+                }
+
+                throw new InvalidOperationException(
+                    $"Printer job {trackedJobId} left the spooler without JOB_STATUS_PRINTED " +
+                    "(printer may be offline or the job was discarded)");
             }
 
-            if ((job.Status & (JOB_STATUS_ERROR | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT | JOB_STATUS_USER_INTERVENTION | JOB_STATUS_BLOCKED_DEVQ)) != 0)
+            if ((job.Status & FailureStatusBits) != 0)
             {
                 throw new InvalidOperationException(
-                    $"Printer job {trackedJobId} failed (status=0x{job.Status:X})");
+                    $"Printer job {trackedJobId} failed (status=0x{job.Status:X}) — " +
+                    DescribeJobStatus(job.Status));
             }
 
             if ((job.Status & JOB_STATUS_DELETED) != 0)
@@ -195,9 +203,13 @@ public sealed class PrintSpooler
                 throw new InvalidOperationException($"Printer job {trackedJobId} was deleted");
             }
 
-            if ((job.Status & JOB_STATUS_PRINTED) != 0 && (job.Status & JOB_STATUS_PRINTING) == 0)
+            if ((job.Status & JOB_STATUS_PRINTED) != 0)
             {
-                return;
+                sawPrinted = true;
+                if ((job.Status & JOB_STATUS_PRINTING) == 0)
+                {
+                    return;
+                }
             }
 
             Thread.Sleep(400);
@@ -207,19 +219,53 @@ public sealed class PrintSpooler
             $"Timed out waiting for printer '{printerName}' to finish job {trackedJobId}");
     }
 
-    private static void WaitUntilQueueIdle(string printerName, DateTime deadline, CancellationToken token)
+    private static void EnsurePrinterReady(string printerName)
     {
-        while (DateTime.UtcNow < deadline)
+        if (!OpenPrinter(printerName, out var handle, IntPtr.Zero))
         {
-            token.ThrowIfCancellationRequested();
-            if (EnumerateJobs(printerName).Count == 0)
-            {
-                return;
-            }
-            Thread.Sleep(400);
+            throw new InvalidOperationException(
+                $"Could not open printer '{printerName}' (Win32={Marshal.GetLastWin32Error()})");
         }
 
-        throw new TimeoutException($"Timed out waiting for printer '{printerName}' queue to become idle");
+        try
+        {
+            var status = GetPrinterStatus(handle);
+            if ((status & OfflinePrinterStatusBits) != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Printer '{printerName}' is offline/error (status=0x{status:X}) — " +
+                    DescribePrinterStatus(status));
+            }
+        }
+        finally
+        {
+            ClosePrinter(handle);
+        }
+    }
+
+    private static uint GetPrinterStatus(IntPtr handle)
+    {
+        GetPrinter(handle, 2, IntPtr.Zero, 0, out var needed);
+        if (needed == 0)
+        {
+            return 0;
+        }
+
+        var buffer = Marshal.AllocHGlobal((int)needed);
+        try
+        {
+            if (!GetPrinter(handle, 2, buffer, needed, out needed))
+            {
+                return 0;
+            }
+
+            var info = Marshal.PtrToStructure<PRINTER_INFO_2>(buffer);
+            return info.Status;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     private static uint? FindNewJobId(
@@ -253,7 +299,9 @@ public sealed class PrintSpooler
     {
         if (!OpenPrinter(printerName, out var handle, IntPtr.Zero))
         {
-            return new List<SpoolJob>();
+            throw new InvalidOperationException(
+                $"Could not open printer '{printerName}' to enumerate jobs " +
+                $"(Win32={Marshal.GetLastWin32Error()})");
         }
 
         try
@@ -296,6 +344,30 @@ public sealed class PrintSpooler
         }
     }
 
+    private static string DescribeJobStatus(uint status)
+    {
+        var parts = new List<string>();
+        if ((status & JOB_STATUS_ERROR) != 0) parts.Add("ERROR");
+        if ((status & JOB_STATUS_OFFLINE) != 0) parts.Add("OFFLINE");
+        if ((status & JOB_STATUS_PAPEROUT) != 0) parts.Add("PAPEROUT");
+        if ((status & JOB_STATUS_BLOCKED_DEVQ) != 0) parts.Add("BLOCKED");
+        if ((status & JOB_STATUS_USER_INTERVENTION) != 0) parts.Add("USER_INTERVENTION");
+        return parts.Count == 0 ? "unknown" : string.Join(", ", parts);
+    }
+
+    private static string DescribePrinterStatus(uint status)
+    {
+        var parts = new List<string>();
+        if ((status & PRINTER_STATUS_OFFLINE) != 0) parts.Add("OFFLINE");
+        if ((status & PRINTER_STATUS_ERROR) != 0) parts.Add("ERROR");
+        if ((status & PRINTER_STATUS_PAPER_JAM) != 0) parts.Add("PAPER_JAM");
+        if ((status & PRINTER_STATUS_PAPER_OUT) != 0) parts.Add("PAPER_OUT");
+        if ((status & PRINTER_STATUS_NOT_AVAILABLE) != 0) parts.Add("NOT_AVAILABLE");
+        if ((status & PRINTER_STATUS_NO_TONER) != 0) parts.Add("NO_TONER");
+        if ((status & PRINTER_STATUS_DOOR_OPEN) != 0) parts.Add("DOOR_OPEN");
+        return parts.Count == 0 ? "unknown" : string.Join(", ", parts);
+    }
+
     private sealed record SpoolJob(uint JobId, string? Document, uint Status);
 
     private const int SW_HIDE = 0;
@@ -309,6 +381,22 @@ public sealed class PrintSpooler
     private const uint JOB_STATUS_BLOCKED_DEVQ = 0x00000200;
     private const uint JOB_STATUS_USER_INTERVENTION = 0x00000400;
     private const uint JOB_STATUS_PRINTING = 0x00000010;
+
+    private const uint FailureStatusBits =
+        JOB_STATUS_ERROR | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT |
+        JOB_STATUS_USER_INTERVENTION | JOB_STATUS_BLOCKED_DEVQ;
+
+    private const uint PRINTER_STATUS_ERROR = 0x00000002;
+    private const uint PRINTER_STATUS_PAPER_JAM = 0x00000008;
+    private const uint PRINTER_STATUS_PAPER_OUT = 0x00000010;
+    private const uint PRINTER_STATUS_OFFLINE = 0x00000080;
+    private const uint PRINTER_STATUS_NOT_AVAILABLE = 0x00001000;
+    private const uint PRINTER_STATUS_NO_TONER = 0x00040000;
+    private const uint PRINTER_STATUS_DOOR_OPEN = 0x00400000;
+
+    private const uint OfflinePrinterStatusBits =
+        PRINTER_STATUS_OFFLINE | PRINTER_STATUS_ERROR | PRINTER_STATUS_PAPER_JAM |
+        PRINTER_STATUS_PAPER_OUT | PRINTER_STATUS_NOT_AVAILABLE | PRINTER_STATUS_DOOR_OPEN;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO lpExecInfo);
@@ -329,6 +417,14 @@ public sealed class PrintSpooler
         uint cbBuf,
         out uint pcbNeeded,
         out uint pcReturned);
+
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetPrinter(
+        IntPtr hPrinter,
+        uint Level,
+        IntPtr pPrinter,
+        uint cbBuf,
+        out uint pcbNeeded);
 
     [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetDefaultPrinter(StringBuilder pszBuffer, ref int pcchBuffer);
@@ -369,6 +465,32 @@ public sealed class PrintSpooler
         public uint TotalPages;
         public uint PagesPrinted;
         public SYSTEMTIME Submitted;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PRINTER_INFO_2
+    {
+        public IntPtr pServerName;
+        public IntPtr pPrinterName;
+        public IntPtr pShareName;
+        public IntPtr pPortName;
+        public IntPtr pDriverName;
+        public IntPtr pComment;
+        public IntPtr pLocation;
+        public IntPtr pDevMode;
+        public IntPtr pSepFile;
+        public IntPtr pPrintProcessor;
+        public IntPtr pDatatype;
+        public IntPtr pParameters;
+        public IntPtr pSecurityDescriptor;
+        public uint Attributes;
+        public uint Priority;
+        public uint DefaultPriority;
+        public uint StartTime;
+        public uint UntilTime;
+        public uint Status;
+        public uint cJobs;
+        public uint AveragePPM;
     }
 
     [StructLayout(LayoutKind.Sequential)]

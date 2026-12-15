@@ -6,6 +6,7 @@ enum PrintSpoolerError: LocalizedError {
     case cannotOpenPDF
     case printFailed(String)
     case timedOut
+    case commandFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -13,19 +14,24 @@ enum PrintSpoolerError: LocalizedError {
         case .printFailed(let msg): return msg
         case .timedOut:
             return "Timed out waiting for the printer to finish the CUPS job"
+        case .commandFailed(let msg): return msg
         }
     }
 }
 
 final class PrintSpooler {
-    /// How long to wait for the physical printer / CUPS job to leave the active queue.
+    /// How long to wait for the physical printer / CUPS job to finish successfully.
     private let cupsCompletionTimeout: TimeInterval = 5 * 60
 
     /// Silent print for tournament scorecards.
-    /// Prefers CUPS `lp`, then waits until that CUPS job is no longer active so
-    /// COMPLETED means the printer finished (or CUPS discarded/failed the job),
-    /// not merely that the file was accepted into the queue.
+    /// Prefers CUPS `lp`, then requires a successful CUPS completion record
+    /// (not merely “left the active queue”) so COMPLETED is not reported when
+    /// the printer is offline/disconnected.
     func printPDF(at url: URL, printerName: String?, copies: Int) throws {
+        if let printerName, !printerName.isEmpty {
+            try ensurePrinterReady(printerName: printerName)
+        }
+
         do {
             try printWithLP(url: url, printerName: printerName, copies: copies)
             return
@@ -79,10 +85,12 @@ final class PrintSpooler {
         }
         _ = copies
 
-        // Best-effort: wait for any active jobs on this printer to drain.
-        if let printerName, !printerName.isEmpty {
-            try waitForPrinterQueueIdle(printerName: printerName, timeout: cupsCompletionTimeout)
+        guard let printerName, !printerName.isEmpty else {
+            throw PrintSpoolerError.printFailed(
+                "Print submitted without a printer name; cannot verify completion"
+            )
         }
+        try waitForPrinterQueueSuccess(printerName: printerName, timeout: cupsCompletionTimeout)
     }
 
     private func printWithLP(url: URL, printerName: String?, copies: Int) throws {
@@ -118,11 +126,12 @@ final class PrintSpooler {
         }
 
         // lp prints: "request id is Canon_MF4700_Series-42 (1 file(s))"
-        if let jobId = Self.parseCupsJobId(from: stdout) {
-            try waitForCupsJob(jobId: jobId, timeout: cupsCompletionTimeout)
-        } else if let printerName, !printerName.isEmpty {
-            try waitForPrinterQueueIdle(printerName: printerName, timeout: cupsCompletionTimeout)
+        guard let jobId = Self.parseCupsJobId(from: stdout) else {
+            throw PrintSpoolerError.printFailed(
+                "lp did not return a CUPS job id; refusing to mark print completed"
+            )
         }
+        try waitForCupsJobSuccess(jobId: jobId, printerName: printerName, timeout: cupsCompletionTimeout)
     }
 
     static func parseCupsJobId(from lpOutput: String) -> String? {
@@ -141,69 +150,201 @@ final class PrintSpooler {
         return String(lpOutput[jobRange])
     }
 
-    private func waitForCupsJob(jobId: String, timeout: TimeInterval) throws {
+    private func waitForCupsJobSuccess(jobId: String, printerName: String?, timeout: TimeInterval) throws {
         let deadline = Date().addingTimeInterval(timeout)
+        var sawActive = false
+
         while Date() < deadline {
-            if let failure = cupsJobFailureMessage(jobId: jobId) {
+            if let printerName, !printerName.isEmpty {
+                try ensurePrinterReady(printerName: printerName)
+            }
+            if let failure = cupsJobFailureMessage(jobId: jobId, which: "not-completed") {
                 throw PrintSpoolerError.printFailed(failure)
             }
-            if !cupsJobIsActive(jobId: jobId) {
+            if cupsJobIsActive(jobId: jobId) {
+                sawActive = true
+                Thread.sleep(forTimeInterval: 0.5)
+                continue
+            }
+
+            // Job left the active queue — only succeed with a clean completion record.
+            if let failure = cupsJobFailureMessage(jobId: jobId, which: "completed") {
+                throw PrintSpoolerError.printFailed(failure)
+            }
+            if cupsJobAppearsCompletedSuccessfully(jobId: jobId) {
                 return
             }
-            Thread.sleep(forTimeInterval: 0.5)
+
+            // Brief grace period: completed history can lag a moment after leave-active.
+            let graceDeadline = Date().addingTimeInterval(3)
+            while Date() < graceDeadline && Date() < deadline {
+                if let failure = cupsJobFailureMessage(jobId: jobId, which: "completed") {
+                    throw PrintSpoolerError.printFailed(failure)
+                }
+                if cupsJobAppearsCompletedSuccessfully(jobId: jobId) {
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+
+            if sawActive {
+                throw PrintSpoolerError.printFailed(
+                    "CUPS job \(jobId) left the queue without a successful completion record (printer may be offline)"
+                )
+            }
+            throw PrintSpoolerError.printFailed(
+                "CUPS job \(jobId) never became active and did not complete successfully (printer may be offline)"
+            )
         }
         throw PrintSpoolerError.timedOut
     }
 
-    private func waitForPrinterQueueIdle(printerName: String, timeout: TimeInterval) throws {
+    private func waitForPrinterQueueSuccess(printerName: String, timeout: TimeInterval) throws {
         let deadline = Date().addingTimeInterval(timeout)
+        let appearDeadline = Date().addingTimeInterval(30)
+        var sawActiveJob = false
+
         while Date() < deadline {
-            let active = runCommandCapture(
+            try ensurePrinterReady(printerName: printerName)
+            let active = try runCommandCapture(
                 "/usr/bin/lpstat",
                 arguments: ["-o", printerName, "-W", "not-completed"]
             )
-            if active.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmed = active.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                sawActiveJob = true
+                if containsFailureKeywords(trimmed) {
+                    throw PrintSpoolerError.printFailed(
+                        "Printer '\(printerName)' reported a print error: \(trimmed)"
+                    )
+                }
+                Thread.sleep(forTimeInterval: 0.5)
+                continue
+            }
+
+            if sawActiveJob {
+                // Queue drained after we saw work — still verify printer stayed healthy.
+                try ensurePrinterReady(printerName: printerName)
                 return
+            }
+
+            if Date() >= appearDeadline {
+                throw PrintSpoolerError.printFailed(
+                    "No CUPS job appeared for printer '\(printerName)' (is the printer connected?)"
+                )
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
+
         throw PrintSpoolerError.timedOut
     }
 
+    private func ensurePrinterReady(printerName: String) throws {
+        let accepting = try runCommandCapture(
+            "/usr/bin/lpstat",
+            arguments: ["-a", printerName]
+        ).lowercased()
+        if accepting.contains("not accepting") {
+            throw PrintSpoolerError.printFailed(
+                "Printer '\(printerName)' is not accepting jobs"
+            )
+        }
+
+        let status = try runCommandCapture(
+            "/usr/bin/lpstat",
+            arguments: ["-p", printerName, "-l"]
+        )
+        let lower = status.lowercased()
+        if lower.contains("disabled") || lower.contains("paused") {
+            throw PrintSpoolerError.printFailed(
+                "Printer '\(printerName)' is disabled/paused — check System Settings → Printers"
+            )
+        }
+        let offlineSignals = [
+            "offline",
+            "unable to locate",
+            "unable to connect",
+            "does not exist",
+            "not connected",
+            "printer not connected",
+            "cannot write to",
+        ]
+        for signal in offlineSignals {
+            if lower.contains(signal) {
+                throw PrintSpoolerError.printFailed(
+                    "Printer '\(printerName)' looks offline/disconnected: \(status.trimmingCharacters(in: .whitespacesAndNewlines))"
+                )
+            }
+        }
+        if status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw PrintSpoolerError.printFailed(
+                "Printer '\(printerName)' was not found by CUPS"
+            )
+        }
+    }
+
     private func cupsJobIsActive(jobId: String) -> Bool {
-        let output = runCommandCapture(
+        let output = (try? runCommandCapture(
             "/usr/bin/lpstat",
             arguments: ["-W", "not-completed"]
-        )
+        )) ?? ""
         return output.split(whereSeparator: \.isNewline).contains { line in
             line.split(whereSeparator: \.isWhitespace).first.map(String.init) == jobId
         }
     }
 
-    private func cupsJobFailureMessage(jobId: String) -> String? {
-        // Long form can include "held", "stopped", "canceled", or filter/backend errors.
-        let output = runCommandCapture(
+    private func cupsJobAppearsCompletedSuccessfully(jobId: String) -> Bool {
+        let output = (try? runCommandCapture(
             "/usr/bin/lpstat",
-            arguments: ["-l", "-W", "not-completed"]
-        )
-        let blocks = output.components(separatedBy: "\n\n")
-        for block in blocks where block.contains(jobId) {
-            let lower = block.lowercased()
-            if lower.contains("canceled") || lower.contains("cancelled") {
-                return "CUPS job \(jobId) was canceled"
-            }
-            if lower.contains("stopped") || lower.contains("held") {
-                return "CUPS job \(jobId) is stopped/held — check the printer"
-            }
-            if lower.contains("error") || lower.contains("abort") {
-                return "CUPS job \(jobId) failed: \(block.trimmingCharacters(in: .whitespacesAndNewlines))"
-            }
+            arguments: ["-l", "-W", "completed"]
+        )) ?? ""
+        guard let block = jobBlock(in: output, jobId: jobId) else {
+            return false
+        }
+        return !containsFailureKeywords(block)
+    }
+
+    private func cupsJobFailureMessage(jobId: String, which: String) -> String? {
+        let output = (try? runCommandCapture(
+            "/usr/bin/lpstat",
+            arguments: ["-l", "-W", which]
+        )) ?? ""
+        guard let block = jobBlock(in: output, jobId: jobId) else {
+            return nil
+        }
+        if containsFailureKeywords(block) {
+            return "CUPS job \(jobId) failed: \(block.trimmingCharacters(in: .whitespacesAndNewlines))"
         }
         return nil
     }
 
+    private func jobBlock(in output: String, jobId: String) -> String? {
+        let blocks = output.components(separatedBy: "\n\n")
+        return blocks.first(where: {
+            $0.split(whereSeparator: \.isNewline).first?
+                .split(whereSeparator: \.isWhitespace).first
+                .map(String.init) == jobId
+                || $0.contains(jobId)
+        })
+    }
+
+    private func containsFailureKeywords(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let keywords = [
+            "canceled", "cancelled", "aborted", "abort",
+            "stopped", "held", "filter failed",
+            "backend failed", "unable to", "offline",
+            "not connected", "permission denied",
+            "waiting for printer to become available",
+            // Prefer specific phrases over bare "error" to avoid false positives.
+            "job-aborted", "job-canceled", "completed-with-errors",
+            "print failure", "printer error",
+        ]
+        return keywords.contains { lower.contains($0) }
+    }
+
     @discardableResult
-    private func runCommandCapture(_ launchPath: String, arguments: [String]) -> String {
+    private func runCommandCapture(_ launchPath: String, arguments: [String]) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
@@ -215,9 +356,21 @@ final class PrintSpooler {
             try process.run()
             process.waitUntilExit()
         } catch {
-            return ""
+            throw PrintSpoolerError.commandFailed(
+                "Failed to run \(launchPath): \(error.localizedDescription)"
+            )
         }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8) ?? ""
+        let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        // lpstat returns non-zero for unknown printers; surface that instead of "idle".
+        if process.terminationStatus != 0 {
+            let message = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            if message.isEmpty && stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw PrintSpoolerError.commandFailed(
+                    "\(launchPath) exited \(process.terminationStatus)"
+                )
+            }
+        }
+        return stdout.isEmpty ? stderr : stdout
     }
 }
