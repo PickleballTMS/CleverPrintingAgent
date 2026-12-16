@@ -97,6 +97,18 @@ public sealed class TmsClient
         using var res = await _http.GetAsync(pdfUrl, token);
         res.EnsureSuccessStatusCode();
         var bytes = await res.Content.ReadAsByteArrayAsync(token);
+        if (bytes.Length < 5 ||
+            bytes[0] != (byte)'%' ||
+            bytes[1] != (byte)'P' ||
+            bytes[2] != (byte)'D' ||
+            bytes[3] != (byte)'F')
+        {
+            var snippet = Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, 120))
+                .Replace('\n', ' ');
+            throw new InvalidOperationException(
+                $"Download was not a PDF (got {bytes.Length} bytes). Check the Server URL / job link. Starts with: {snippet}");
+        }
+
         var path = Path.Combine(Path.GetTempPath(), $"clever-print-{Guid.NewGuid():N}.pdf");
         await File.WriteAllBytesAsync(path, bytes, token);
         return path;

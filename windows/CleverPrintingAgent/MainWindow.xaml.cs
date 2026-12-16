@@ -225,9 +225,7 @@ public partial class MainWindow : Window
 
         try
         {
-            // Download to a real .pdf temp file first. Opening the remote URL
-            // (often an S3 link without a .pdf suffix) makes Windows complain that
-            // no app is associated with the file.
+            // Download to a local .pdf first (S3 URLs often have no .pdf suffix).
             var localPath = await _client.DownloadPdfAsync(pdfUrl);
             if (!localPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
             {
@@ -236,18 +234,91 @@ public partial class MainWindow : Window
                 localPath = withExt;
             }
 
-            Process.Start(new ProcessStartInfo
+            // Many tournament PCs have no default PDF association — ShellExecute
+            // then shows "no app associated". Launch Edge/Chrome directly instead.
+            if (!TryOpenPdfWithBrowser(localPath) && !TryOpenPdfWithShell(localPath))
             {
-                FileName = localPath,
-                UseShellExecute = true,
-                Verb = "open",
-            });
+                ErrorText.Text =
+                    $"Saved PDF to {localPath} but no PDF viewer could open it. " +
+                    "Install Microsoft Edge or set a default PDF app in Windows Settings.";
+            }
         }
         catch (Exception ex)
         {
-            ErrorText.Text =
-                $"Could not open PDF: {ex.Message}. Install a PDF reader (e.g. Edge/Adobe) if none is set as default.";
+            ErrorText.Text = $"Could not open PDF: {ex.Message}";
         }
+    }
+
+    private static bool TryOpenPdfWithBrowser(string pdfPath)
+    {
+        foreach (var browser in PdfViewerCandidates())
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = browser,
+                    Arguments = $"\"{pdfPath}\"",
+                    UseShellExecute = false,
+                });
+                return true;
+            }
+            catch
+            {
+                // try next candidate
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryOpenPdfWithShell(string pdfPath)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = pdfPath,
+                UseShellExecute = true,
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static IEnumerable<string> PdfViewerCandidates()
+    {
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        string[] paths =
+        [
+            Path.Combine(pf, @"Microsoft\Edge\Application\msedge.exe"),
+            Path.Combine(pf86, @"Microsoft\Edge\Application\msedge.exe"),
+            Path.Combine(local, @"Microsoft\Edge\Application\msedge.exe"),
+            Path.Combine(pf, @"Google\Chrome\Application\chrome.exe"),
+            Path.Combine(pf86, @"Google\Chrome\Application\chrome.exe"),
+            Path.Combine(local, @"Google\Chrome\Application\chrome.exe"),
+            Path.Combine(pf, @"Adobe\Acrobat DC\Acrobat\Acrobat.exe"),
+            Path.Combine(pf86, @"Adobe\Acrobat Reader DC\Reader\AcroRd32.exe"),
+            Path.Combine(pf, @"Adobe\Acrobat Reader DC\Reader\AcroRd32.exe"),
+        ];
+
+        foreach (var path in paths)
+        {
+            if (File.Exists(path))
+            {
+                yield return path;
+            }
+        }
+
+        // Last resort: rely on PATH (works on many Windows installs).
+        yield return "msedge";
+        yield return "chrome";
     }
 
     private void Start_Click(object sender, RoutedEventArgs e) => StartAgent();
