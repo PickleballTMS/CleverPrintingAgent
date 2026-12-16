@@ -42,12 +42,29 @@ After pulling logo/icon changes, regenerate the Xcode project (`xcodegen generat
 
 ### Windows
 
+Requires .NET 8 SDK on Windows (WPF). From PowerShell:
+
 ```powershell
 cd windows\CleverPrintingAgent
 dotnet restore
+dotnet build
 dotnet run
-# or publish:
-dotnet publish -c Release -r win-x64 --self-contained true
+```
+
+This is a GUI app (`WinExe`) — the terminal may look idle while the window is open. Check the taskbar for **Clever Printing Agent**.
+
+If `dotnet run` sits with no window for a long time, clean and retry:
+
+```powershell
+dotnet clean
+dotnet build -v minimal
+dotnet run --no-build
+```
+
+Publish a single-file EXE (installer artifact):
+
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ..\..\dist\win
 ```
 
 ## TMS API contract

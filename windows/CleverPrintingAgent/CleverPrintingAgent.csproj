@@ -11,10 +11,11 @@
     <Company>Clever Pickleball</Company>
     <Description>Native Windows print spooler for Clever TMS scorecards</Description>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <PublishSingleFile>true</PublishSingleFile>
-    <SelfContained>true</SelfContained>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!--
+      Do NOT set RuntimeIdentifier / PublishSingleFile / SelfContained here.
+      Those make every `dotnet run` build a full self-contained app and look hung.
+      Pass them only on `dotnet publish` (see README / CI).
+    -->
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Drawing.Common" Version="8.0.11" />

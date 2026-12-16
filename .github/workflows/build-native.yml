@@ -60,7 +60,7 @@ jobs:
       - name: Publish
         working-directory: windows/CleverPrintingAgent
         run: |
-          dotnet publish -c Release -r win-x64 --self-contained true -o ../../dist/win
+          dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ../../dist/win
           Copy-Item ../../dist/win/CleverPrintingAgent.exe ../../dist/CleverPrintingAgent-win.exe
       - uses: actions/upload-artifact@v4
         with:
