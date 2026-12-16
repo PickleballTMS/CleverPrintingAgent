@@ -1,0 +1,191 @@
+<Window x:Class="CleverPrintingAgent.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Clever Printing Agent"
+        Icon="pack://application:,,,/Assets/AppIcon.ico"
+        Height="640"
+        Width="1020"
+        MinHeight="560"
+        MinWidth="900">
+  <DockPanel>
+    <!-- Electron-style header -->
+    <Border DockPanel.Dock="Top" Padding="20,14">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+          <GradientStop Color="#2563EB" Offset="0" />
+          <GradientStop Color="#3B82F6" Offset="1" />
+        </LinearGradientBrush>
+      </Border.Background>
+      <DockPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="36" Height="36" CornerRadius="8" Margin="0,0,12,0"
+                  Background="White" ClipToBounds="True">
+            <Border.Effect>
+              <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.25" />
+            </Border.Effect>
+            <Image Source="pack://application:,,,/Assets/AppLogo.png"
+                   Stretch="Uniform"
+                   Margin="2" />
+          </Border>
+          <TextBlock Text="Clever Printing Agent"
+                     FontSize="20"
+                     FontWeight="SemiBold"
+                     Foreground="White"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+        <Border HorizontalAlignment="Right"
+                Background="#33FFFFFF"
+                CornerRadius="16"
+                Padding="12,6">
+          <StackPanel Orientation="Horizontal">
+            <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#FFD700" Margin="0,0,8,0" />
+            <TextBlock x:Name="StatusText" Text="Idle" Foreground="White" VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+      </DockPanel>
+    </Border>
+
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="300" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+
+      <!-- Left sidebar: all configuration -->
+      <ScrollViewer Grid.Column="0" Background="#F8F9FA" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="16" >
+          <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,12" BorderBrush="#11000000" BorderThickness="1">
+            <StackPanel>
+              <TextBlock Text="Spooler Status" FontWeight="SemiBold" Margin="0,0,0,8" />
+              <DockPanel Margin="0,2">
+                <TextBlock Text="Jobs" Foreground="Gray" />
+                <TextBlock x:Name="JobsCountText" Text="0" HorizontalAlignment="Right" FontWeight="Medium" />
+              </DockPanel>
+              <DockPanel Margin="0,2">
+                <TextBlock Text="Agent running" Foreground="Gray" />
+                <TextBlock x:Name="ProcessingText" Text="No" HorizontalAlignment="Right" FontWeight="Medium" />
+              </DockPanel>
+              <DockPanel Margin="0,2">
+                <TextBlock Text="Default printer" Foreground="Gray" />
+                <TextBlock x:Name="DefaultPrinterText" Text="System default" HorizontalAlignment="Right" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,12" BorderBrush="#11000000" BorderThickness="1">
+            <StackPanel>
+              <TextBlock Text="Server Configuration" FontWeight="SemiBold" Margin="0,0,0,8" />
+              <TextBlock Text="Server URL" FontSize="11" Foreground="Gray" Margin="0,0,0,4" />
+              <TextBox x:Name="ServerUrlBox" Margin="0,0,0,10" Padding="6" />
+              <TextBlock Text="API Key" FontSize="11" Foreground="Gray" Margin="0,0,0,4" />
+              <PasswordBox x:Name="ApiKeyBox" Margin="0,0,0,10" Padding="6" />
+              <StackPanel Orientation="Horizontal">
+                <Button Content="Save" Width="80" Margin="0,0,8,0" Click="Save_Click" />
+                <Button Content="Test" Width="80" Click="Test_Click" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,12" BorderBrush="#11000000" BorderThickness="1">
+            <StackPanel>
+              <TextBlock Text="Printer" FontWeight="SemiBold" Margin="0,0,0,8" />
+              <TextBlock Text="Default printer" FontSize="11" Foreground="Gray" Margin="0,0,0,4" />
+              <ComboBox x:Name="PrinterBox" Margin="0,0,0,10" SelectionChanged="PrinterBox_SelectionChanged" />
+              <StackPanel x:Name="PrinterDetailsPanel" Margin="0,0,0,10" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                  <Ellipse x:Name="PrinterStatusDot" Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center" />
+                  <TextBlock x:Name="PrinterStatusText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock x:Name="PrinterDefaultHint"
+                             Text="system default"
+                             FontSize="11"
+                             Foreground="Gray"
+                             Margin="8,0,0,0"
+                             VerticalAlignment="Center"
+                             Visibility="Collapsed" />
+                </StackPanel>
+                <DockPanel Margin="0,2">
+                  <TextBlock Text="Queue" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterQueueText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" />
+                </DockPanel>
+                <DockPanel Margin="0,2">
+                  <TextBlock Text="Connection" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterConnectionText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" />
+                </DockPanel>
+                <DockPanel x:Name="PrinterLocationRow" Margin="0,2">
+                  <TextBlock Text="Location" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterLocationText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <DockPanel x:Name="PrinterModelRow" Margin="0,2">
+                  <TextBlock Text="Model" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterModelText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <DockPanel x:Name="PrinterAlertsRow" Margin="0,2">
+                  <TextBlock Text="Alerts" Foreground="Gray" FontSize="11" />
+                  <TextBlock x:Name="PrinterAlertsText" HorizontalAlignment="Right" FontWeight="Medium" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </StackPanel>
+              <TextBlock x:Name="PrinterDetailsError"
+                         Text="Could not read this printer's status."
+                         FontSize="11"
+                         Foreground="Gray"
+                         Margin="0,0,0,10"
+                         Visibility="Collapsed" />
+              <Button Content="Refresh printers" HorizontalAlignment="Left" Click="RefreshPrinters_Click" />
+            </StackPanel>
+          </Border>
+
+          <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,12" BorderBrush="#11000000" BorderThickness="1">
+            <StackPanel>
+              <TextBlock Text="Actions" FontWeight="SemiBold" Margin="0,0,0,8" />
+              <Button x:Name="StartButton" Content="Start agent" Margin="0,0,0,8" Click="Start_Click" />
+              <Button x:Name="StopButton" Content="Stop agent" Margin="0,0,0,8" IsEnabled="False" Click="Stop_Click" />
+              <Button Content="Clear completed" Click="ClearCompleted_Click" />
+            </StackPanel>
+          </Border>
+
+          <TextBlock x:Name="ErrorText" Foreground="DarkRed" TextWrapping="Wrap" />
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Main: recent jobs on top -->
+      <DockPanel Grid.Column="1" Background="White">
+        <DockPanel DockPanel.Dock="Top" Margin="20,16,20,8">
+          <TextBlock Text="Print Jobs" FontSize="18" FontWeight="SemiBold" />
+          <TextBlock x:Name="JobsHeaderCount" Text="0 total" Foreground="Gray" HorizontalAlignment="Right" VerticalAlignment="Center" />
+        </DockPanel>
+        <DataGrid x:Name="JobsGrid"
+                  Margin="12,0,12,12"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  HeadersVisibility="Column"
+                  CanUserAddRows="False"
+                  GridLinesVisibility="Horizontal"
+                  BorderThickness="0">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Match" Binding="{Binding Label}" Width="1.4*" />
+            <DataGridHyperlinkColumn Header="Tournament"
+                                    Binding="{Binding TournamentUrl}"
+                                    ContentBinding="{Binding TournamentName}"
+                                    Width="1.2*" />
+            <DataGridHyperlinkColumn Header="Bracket"
+                                    Binding="{Binding BracketUrl}"
+                                    ContentBinding="{Binding BracketName}"
+                                    Width="1.2*" />
+            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90" />
+            <DataGridTemplateColumn Header="PDF" Width="70">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Button Content="View"
+                          Padding="6,2"
+                          Tag="{Binding PdfUrl}"
+                          Click="ViewPdf_Click" />
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn Header="Error" Binding="{Binding Error}" Width="*" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>

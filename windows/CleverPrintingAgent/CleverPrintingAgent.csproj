@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <Version>2.0.0</Version>
+    <AssemblyTitle>Clever Printing Agent</AssemblyTitle>
+    <Product>Clever Printing Agent</Product>
+    <Company>Clever Pickleball</Company>
+    <Description>Native Windows print spooler for Clever TMS scorecards</Description>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <!--
+      Do NOT set RuntimeIdentifier / PublishSingleFile / SelfContained here.
+      Those make every `dotnet run` build a full self-contained app and look hung.
+      Pass them only on `dotnet publish` (see README / CI).
+    -->
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Drawing.Common" Version="8.0.11" />
+    <!-- Silent PDF → printer without needing a registered PDF viewer / print verb. -->
+    <PackageReference Include="PdfiumPrinter" Version="1.4.1" />
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="161.0.8206" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\AppLogo.png" />
+    <Resource Include="Assets\AppIcon.ico" />
+  </ItemGroup>
+</Project>
