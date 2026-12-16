@@ -1,21 +1,20 @@
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using PdfiumPrinter;
 
 namespace CleverPrintingAgent.Services;
 
 /// <summary>
 /// Native Windows PDF printing without Electron/Sumatra bundling.
-/// Submits via Shell print, then requires a real Winspool job that reaches
-/// JOB_STATUS_PRINTED (or fails on offline/error). An empty/missing queue after
-/// submit is treated as failure — not COMPLETED — so a disconnected printer
-/// cannot report success.
+/// Prints via Pdfium (no PDF viewer / Shell print-verb association required),
+/// then waits for a real Winspool JOB_STATUS_PRINTED (or fails on offline/error).
 /// </summary>
 public sealed class PrintSpooler
 {
     private static readonly TimeSpan CompletionTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan JobAppearTimeout = TimeSpan.FromSeconds(30);
+    private const uint SeeMaskFlagNoUi = 0x00000400;
 
     public Task PrintPdfAsync(string pdfPath, string? printerName, CancellationToken token = default)
     {
@@ -36,10 +35,14 @@ public sealed class PrintSpooler
 
             var beforeJobs = SnapshotJobIds(targetPrinter);
 
-            var submitted = false;
-            if (!string.IsNullOrWhiteSpace(printerName))
+            // Prefer Pdfium — tournament PCs often have no PDF app / print association,
+            // so Shell "print"/"printto" only shows "no app associated" and never spools.
+            string? pdfiumError = null;
+            var submitted = TryPrintWithPdfium(pdfPath, targetPrinter, out pdfiumError);
+
+            if (!submitted)
             {
-                submitted = TryPrintTo(pdfPath, printerName);
+                submitted = TryPrintTo(pdfPath, targetPrinter);
             }
 
             if (!submitted)
@@ -49,16 +52,29 @@ public sealed class PrintSpooler
 
             if (!submitted)
             {
-                submitted = TryPrintViaPowerShell(pdfPath, token);
-            }
-
-            if (!submitted)
-            {
-                throw new InvalidOperationException("Failed to submit PDF to the Windows print spooler");
+                throw new InvalidOperationException(
+                    "Failed to submit PDF to the Windows print spooler. " +
+                    (pdfiumError is null ? "Check the selected printer." : pdfiumError));
             }
 
             WaitForSpoolerCompletion(targetPrinter, beforeJobs, Path.GetFileName(pdfPath), token);
         }, token);
+    }
+
+    private static bool TryPrintWithPdfium(string pdfPath, string printerName, out string? error)
+    {
+        error = null;
+        try
+        {
+            var printer = new PdfPrinter(printerName);
+            printer.Print(pdfPath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"Pdfium print failed: {ex.Message}";
+            return false;
+        }
     }
 
     private static string? ResolvePrinterName(string? printerName)
@@ -80,7 +96,8 @@ public sealed class PrintSpooler
             var info = new SHELLEXECUTEINFO
             {
                 cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
-                fMask = SEE_MASK_NOCLOSEPROCESS,
+                // NO_UI: never show "no app associated" dialogs on tournament PCs.
+                fMask = SEE_MASK_NOCLOSEPROCESS | SeeMaskFlagNoUi,
                 lpVerb = "printto",
                 lpFile = pdfPath,
                 lpParameters = $"\"{printerName}\"",
@@ -101,7 +118,7 @@ public sealed class PrintSpooler
             var info = new SHELLEXECUTEINFO
             {
                 cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
-                fMask = SEE_MASK_NOCLOSEPROCESS,
+                fMask = SEE_MASK_NOCLOSEPROCESS | SeeMaskFlagNoUi,
                 lpVerb = "print",
                 lpFile = pdfPath,
                 nShow = SW_HIDE,
@@ -112,32 +129,6 @@ public sealed class PrintSpooler
         {
             return false;
         }
-    }
-
-    private static bool TryPrintViaPowerShell(string pdfPath, CancellationToken token)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "powershell",
-            Arguments =
-                $"-NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath '{pdfPath.Replace("'", "''")}' -Verb Print -WindowStyle Hidden\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var proc = Process.Start(psi);
-        if (proc is null)
-        {
-            return false;
-        }
-
-        if (!proc.WaitForExit(60_000))
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
-            throw new TimeoutException("Print process timed out");
-        }
-
-        token.ThrowIfCancellationRequested();
-        return proc.ExitCode == 0;
     }
 
     private static void WaitForSpoolerCompletion(

@@ -42,7 +42,7 @@ After pulling logo/icon changes, regenerate the Xcode project (`xcodegen generat
 
 ### Windows
 
-Requires .NET 8 SDK on Windows (WPF). From PowerShell:
+Requires .NET 8 SDK on Windows (WPF). Printing uses Pdfium (no PDF viewer install required). From PowerShell:
 
 ```powershell
 cd windows\CleverPrintingAgent
