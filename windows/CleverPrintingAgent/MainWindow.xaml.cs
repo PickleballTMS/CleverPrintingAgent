@@ -216,7 +216,7 @@ public partial class MainWindow : Window
         RefreshStatusUi();
     }
 
-    private void ViewPdf_Click(object sender, RoutedEventArgs e)
+    private async void ViewPdf_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string pdfUrl } || string.IsNullOrWhiteSpace(pdfUrl))
         {
@@ -225,15 +225,28 @@ public partial class MainWindow : Window
 
         try
         {
+            // Download to a real .pdf temp file first. Opening the remote URL
+            // (often an S3 link without a .pdf suffix) makes Windows complain that
+            // no app is associated with the file.
+            var localPath = await _client.DownloadPdfAsync(pdfUrl);
+            if (!localPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                var withExt = localPath + ".pdf";
+                File.Move(localPath, withExt, overwrite: true);
+                localPath = withExt;
+            }
+
             Process.Start(new ProcessStartInfo
             {
-                FileName = pdfUrl,
+                FileName = localPath,
                 UseShellExecute = true,
+                Verb = "open",
             });
         }
         catch (Exception ex)
         {
-            ErrorText.Text = $"Could not open PDF: {ex.Message}";
+            ErrorText.Text =
+                $"Could not open PDF: {ex.Message}. Install a PDF reader (e.g. Edge/Adobe) if none is set as default.";
         }
     }
 
